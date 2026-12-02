@@ -55,6 +55,19 @@ type ConcArgsBuilder func(queryProps queryProps) rdb.ConcordanceArgs
 
 type ConcArgsValidator func(args *rdb.ConcordanceArgs) error
 
+// SyntaxConcordance godoc
+// @Summary      SyntaxConcordance
+// @Description  Search in a corpus for concordance examples (shuffled sentences) with
+// @Description  syntax-related attributes (as configured for the corpus). The corpus must have a
+// @Description  sentence structure configured.
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus to search in"
+// @Param        q query string true "The translated query"
+// @Param        subcorpus query string false "An ID of a subcorpus"
+// @Param        lemma query string false "A lemma the query is related to"
+// @Success      200 {object} results.ConcordanceResponse
+// @Failure      400 {object} uniresp.ActionError
+// @Router       /conc-examples/{corpusId} [get]
 func (a *Actions) SyntaxConcordance(ctx *gin.Context) {
 	a.anyConcordance(
 		ctx,
@@ -215,7 +228,8 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 
 // Sentences godoc
 // @Summary      Sentences
-// @Description  Search in a corpus for matching sentences. This is an alternative to the /concordance/{corpusId} endpoint.
+// @Description  Search in a corpus for matching sentences. This is an alternative to the
+// @Description  /concordance/{corpusId} endpoint.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        q query string true "The translated query"
@@ -344,7 +358,10 @@ func (a *Actions) anyConcordance(
 
 // TermFrequency godoc
 // @Summary      TermFrequency
-// @Description  This endpoint retrieves the frequency, instances per million (IPM), and Average Reduced Frequency (ARF) of a searched term within a corpus. It provides a concise aggregated frequency overview for a given query, regardless of the number of concrete words (n-grams) it covers.
+// @Description  This endpoint retrieves the frequency, instances per million (IPM), and Average
+// @Description  Reduced Frequency (ARF) of a searched term within a corpus. It provides a concise
+// @Description  aggregated frequency overview for a given query, regardless of the number of
+// @Description  concrete words (n-grams) it covers.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        q query string true "The translated query"

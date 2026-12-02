@@ -127,7 +127,8 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 
 // Collocations godoc
 // @Summary      Collocations
-// @Description  Calculate a defined collocation profile of a searched expression. Values are sorted in descending order by their collocation score.
+// @Description  Calculate a defined collocation profile of a searched expression. Values are sorted
+// @Description  in descending order by their collocation score.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        q query string true "The translated query"

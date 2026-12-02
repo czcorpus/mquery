@@ -145,7 +145,8 @@ func mkEmptyResult() (<-chan rdb.WorkerResult, error) {
 
 // CollocationsExtended godoc
 // @Summary      CollocationsExtended
-// @Description  Calculate a defined collocation profile of a searched expression. Values are sorted in descending order by their collocation score.
+// @Description  Calculate a defined collocation profile of a searched expression. Values are sorted
+// @Description  in descending order by their collocation score.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        cmpCorp query string false "A different corpus to search "

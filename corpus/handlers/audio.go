@@ -47,6 +47,20 @@ func (a *Actions) getRange(hdr http.Header) (lft, rgt int, err error) {
 	return
 }
 
+// Audio godoc
+// @Summary      Audio
+// @Description  Returns an audio file (chunk) attached to a corpus. Only available for corpora with
+// @Description  public audio data and only if the server has the audio files directory configured.
+// @Description  Supports HTTP `Range` requests.
+// @Produce      audio/mpeg
+// @Param        corpusId path string true "An ID of a corpus"
+// @Param        chunk query string true "An ID (file name) of an audio chunk. It can also contain a path relative to the audio files directory."
+// @Param        Range header string false "Requested byte range (e.g. `bytes=0-1023`)"
+// @Success      206 {file} binary
+// @Failure      400 {object} uniresp.ActionError
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      422 {object} uniresp.ActionError
+// @Router       /audio/{corpusId} [get]
 func (a *Actions) Audio(ctx *gin.Context) {
 	corpusID := ctx.Param("corpusId")
 	corpConf := a.conf.GetCorp(corpusID)

@@ -84,7 +84,10 @@ func newTtOverviewResult() *ttOverviewResult {
 
 // TextTypesOverview godoc
 // @Summary      TTOverview
-// @Description  Shows the text types (= values of predefined structural attributes) of a searched term. This endpoint provides a similar result to the endpoint `/text-types/{corpusId}` called multiple times on a fixed set of attributes (typically: publication years, authors, text types, media)
+// @Description  Shows the text types (= values of predefined structural attributes) of a searched
+// @Description  term. This endpoint provides a similar result to the endpoint
+// @Description  `/text-types/{corpusId}` called multiple times on a fixed set of attributes
+// @Description  (typically: publication years, authors, text types, media)
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        q query string true "The translated query"

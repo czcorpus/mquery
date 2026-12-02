@@ -63,6 +63,16 @@ func (a *Actions) isLocalNetworkReq(ctx *gin.Context) bool {
 	return a.authConf.IsInternalRequest(ctx.Request, a.listenAddress)
 }
 
+// DeleteSplit godoc
+// @Summary      DeleteSplit
+// @Description  Removes a split (chunked) variant of a corpus. This is an admin action which may
+// @Description  require authentication.
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus"
+// @Success      200 {object} map[string]bool
+// @Failure      404 {object} uniresp.ActionError
+// @Failure      409 {object} uniresp.ActionError
+// @Router       /tools/split/{corpusId} [delete]
 func (a *Actions) DeleteSplit(ctx *gin.Context) {
 	corpPath := a.conf.GetRegistryPath(ctx.Param("corpusId"))
 	exists, err := edit.SplitCorpusExists(a.conf.SplitCorporaDir, corpPath)
@@ -86,6 +96,20 @@ func (a *Actions) DeleteSplit(ctx *gin.Context) {
 
 }
 
+// SplitCorpus godoc
+// @Summary      SplitCorpus
+// @Description  Splits a corpus into chunks (subcorpora) so that some calculations (e.g. `/freqs2`,
+// @Description  `/text-types2`, `/text-types-streamed`, `/freqs-by-year-streamed`) can be performed
+// @Description  in parallel. Collocation frequency data for the chunks are precalculated too. This
+// @Description  is an admin action which may require authentication.
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus"
+// @Param        chunkSize query int false "Size of a chunk in tokens. Default is server-configured."
+// @Param        precalcAttr query []string false "Positional attributes to precalculate collocation frequency data for" collectionFormat(multi)
+// @Param        precalcStruct query []string false "Structures to precalculate collocation frequency data for" collectionFormat(multi)
+// @Success      200 {object} corpus.SplitCorpus
+// @Failure      409 {object} uniresp.ActionError
+// @Router       /tools/split/{corpusId} [post]
 func (a *Actions) SplitCorpus(ctx *gin.Context) {
 	corpPath := a.conf.GetRegistryPath(ctx.Param("corpusId"))
 	precalcAttr := ctx.QueryArray("precalcAttr")

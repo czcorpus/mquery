@@ -357,16 +357,18 @@ func (a *Actions) ttStreamedBase(ctx *gin.Context) (streamedFreqsBaseArgs, bool)
 // TextTypesStreamed godoc
 // @Summary      TextTypesStreamed
 // @Description  provides parallel text types frequencies based across multiple subcorpora
-// @Description returned SSE stream produces gradually growing data in results.FreqDistrib
-// (i.e. it is not necessary to accumulate the result)
-// @Produce json
-// @Produce text/event-stream
+// @Description  returned SSE stream produces gradually growing data in results.FreqDistrib
+// @Description  (i.e. it is not necessary to accumulate the result)
+// @Produce      json
+// @Produce      text/event-stream
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        q query string true "A search query"
 // @Param        attr query string false "An attribute used for freq. calculation (mutually exclusive with `fcrit`)"
-// @Param        fcrit query string false "A freq. criterium in Manatee-open format (mutually exclusive with `attr`)"
-// @Param		 autobin query int 0 "If 1 then data will be grouped into a suitable number of bins for readability"
-// @Success      200 {object} results.FreqDistrib
+// @Param        fcrit query string false "A freq. criterion in Manatee-open format (mutually exclusive with `attr`)"
+// @Param        flimit query int false "minimum accepted frequency" default(1)
+// @Param        maxItems query int false "maximum result size (0 = server default)" default(0)
+// @Param        event query string false "If set, SSE messages will be sent with this event name"
+// @Success      200 {object} StreamData
 // @Router       /text-types-streamed/{corpusId} [get]
 func (a *Actions) TextTypesStreamed(ctx *gin.Context) {
 	defer ctx.Writer.Flush()
@@ -404,6 +406,29 @@ func (a *Actions) TextTypesStreamed(ctx *gin.Context) {
 	}
 }
 
+// FreqsByYears godoc
+// @Summary      FreqsByYears
+// @Description  provides parallel frequencies of a date-typed structural attribute across multiple
+// @Description  subcorpora (the corpus must be split first)
+// @Description  returned SSE stream produces gradually growing data in results.FreqDistrib
+// @Description  (i.e. it is not necessary to accumulate the result)
+// @Produce      json
+// @Produce      text/event-stream
+// @Param        corpusId path string true "An ID of a corpus to search in"
+// @Param        q query string true "A search query"
+// @Param        attr query string false "A date-typed structural attribute used for freq. calculation (mutually exclusive with `fcrit`)"
+// @Param        fcrit query string false "A freq. criterion in Manatee-open format (mutually exclusive with `attr`)"
+// @Param        fromDate query string false "Lower bound of the date range (in the attribute's date format)"
+// @Param        toDate query string false "Upper bound of the date range (in the attribute's date format)"
+// @Param        fromYear query string false "Deprecated, use `fromDate`"
+// @Param        toYear query string false "Deprecated, use `toDate`"
+// @Param        autobin query int false "If 1 then data will be grouped into a suitable number of bins for readability" enums(0,1) default(0)
+// @Param        flimit query int false "minimum accepted frequency" default(1)
+// @Param        maxItems query int false "maximum result size (0 = server default)" default(0)
+// @Param        event query string false "If set, SSE messages will be sent with this event name"
+// @Success      200 {object} StreamData
+// @Failure      422 {object} uniresp.ActionError
+// @Router       /freqs-by-year-streamed/{corpusId} [get]
 func (a *Actions) FreqsByYears(ctx *gin.Context) {
 	defer ctx.Writer.Flush()
 

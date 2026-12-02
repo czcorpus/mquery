@@ -142,11 +142,13 @@ func (a *Actions) findWordForms(corpusID string, lemma *lemmaItem, caseSensitive
 
 // OtherForms godoc
 // @Summary      WordForms
-// @Description  Based of a provided word form, find all the other forms beloning to form's one or more lemmas/sublemmas
+// @Description  Based of a provided word form, find all the other
+// @Description  forms beloning to form's one or more lemmas/sublemmas
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param		 anyForm path string true "A lemma to search forms for"
+// @Param        wordForm path string true "A word form to search other forms for"
+// @Param        pos query string false "A part of speech to filter lemmas by"
 // @Success      200 {array} results.WordFormsItem
-// @Router       /other-forms/{corpusId}/{anyForm} [get]
+// @Router       /other-forms/{corpusId}/{wordForm} [get]
 func (a *Actions) OtherForms(ctx *gin.Context) {
 	word := ctx.Param("wordForm")
 	pos := ctx.Query("pos")

@@ -45,7 +45,10 @@ type SubcAuxDataResponse struct {
 
 // SubcAuxData godoc
 // @Summary      Prepare auxiliary frequency data for a subcorpus
-// @Description  Calculate auxiliary frequency data for positional attributes of a saved subcorpus. Such data are required by Manatee for some operations on subcorpora (e.g. collocations). The action is idempotent - in case the data already exist, nothing is calculated.
+// @Description  Calculate auxiliary frequency data for positional attributes of a saved subcorpus.
+// @Description  Such data are required by Manatee for some operations on subcorpora (e.g.
+// @Description  collocations). The action is idempotent - in case the data already exist, nothing
+// @Description  is calculated.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus"
 // @Param        subcorpus query string true "An ID of a saved subcorpus"

@@ -27,6 +27,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// TextTypesNorms godoc
+// @Summary      TextTypesNorms
+// @Description  Provides sizes (in tokens) of all the values of a structural attribute
+// @Description  (e.g. number of tokens per each `doc.genre` value).
+// @Description  The values can be used to normalize text type frequencies.
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus"
+// @Param        attr query string true "A structural attribute (e.g. `doc.pubyear`, `text.author`,...)"
+// @Success      200 {object} results.TextTypeNorms
+// @Router       /text-types-norms/{corpusId} [get]
 func (a *Actions) TextTypesNorms(ctx *gin.Context) {
 	corpusID := ctx.Param("corpusId")
 	if !a.canAccessCorpusOrFail(ctx, corpusID) {
