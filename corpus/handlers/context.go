@@ -34,7 +34,8 @@ import (
 
 // TokenContext godoc
 // @Summary      TokenContext
-// @Description  This endpoint provides a text window around a specified token number indexed by token position within a corresponding corpus.
+// @Description  This endpoint provides a text window around a specified token number indexed by
+// @Description  token position within a corresponding corpus.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        idx query int true "A token number"

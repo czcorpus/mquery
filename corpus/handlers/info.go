@@ -66,7 +66,8 @@ func getTranslation(data map[string]string, lang string) string {
 
 // CorpusInfo godoc
 // @Summary      CorpusInfo
-// @Description  Shows a detailed corpus information, including size in tokens, available positional and structural attributes.
+// @Description  Shows a detailed corpus information, including size in tokens, available positional
+// @Description  and structural attributes.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to get info about"
 // @Param        locale query string false "An ISO 639-1 locale code of response." default(en)

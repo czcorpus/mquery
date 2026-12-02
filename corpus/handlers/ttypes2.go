@@ -34,6 +34,20 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// TextTypesParallel godoc
+// @Summary      TextTypesParallel
+// @Description  Calculates frequencies of all the values of a requested structural attribute found
+// @Description  in structures matching required query.
+// @Description  The calculation is performed in parallel over chunks of a split corpus
+// @Description  (the corpus must be split first - see `/tools/split/{corpusId}`).
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus to search in"
+// @Param        q query string true "The translated query"
+// @Param        attr query string true "a structural attribute the frequencies will be calculated for (e.g. `doc.pubyear`, `text.author`,...)"
+// @Param        maxItems query int false "maximum result size (0 = server default, i.e. 100)" default(0)
+// @Param        flimit query int false "minimum accepted frequency" default(1)
+// @Success      200 {object} results.FreqDistrib
+// @Router       /text-types2/{corpusId} [get]
 func (a *Actions) TextTypesParallel(ctx *gin.Context) {
 	q := ctx.Request.URL.Query().Get("q")
 	attr := ctx.Request.URL.Query().Get("attr")

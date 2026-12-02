@@ -26,6 +26,13 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// mkServerInfo godoc
+// @Summary      ServerInfo
+// @Description  Provides basic information about the server
+// @Description  (name, version, build date, last commit)
+// @Produce      json
+// @Success      200 {object} map[string]any
+// @Router       / [get]
 func mkServerInfo(conf *cnf.Conf) func(ctx *gin.Context) {
 	return func(ctx *gin.Context) {
 		ans := make(map[string]any)
@@ -40,6 +47,13 @@ func mkServerInfo(conf *cnf.Conf) func(ctx *gin.Context) {
 	}
 }
 
+// mkPrivacyPolicy godoc
+// @Summary      PrivacyPolicy
+// @Description  Provides the configured privacy policy of the service
+// @Produce      json
+// @Success      200 {object} map[string]any
+// @Failure      404 {object} uniresp.ActionError
+// @Router       /privacy-policy [get]
 func mkPrivacyPolicy(conf *cnf.Conf) func(ctx *gin.Context) {
 	return func(ctx *gin.Context) {
 		if len(conf.PrivacyPolicy.Contents) == 0 {

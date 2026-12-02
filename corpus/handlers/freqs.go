@@ -135,6 +135,21 @@ func (a *Actions) FreqDistrib(ctx *gin.Context) {
 	)
 }
 
+// FreqDistribParallel godoc
+// @Summary      FreqDistribParallel
+// @Description  Calculate a frequency distribution for a searched term (KWIC).
+// @Description  The calculation is performed in parallel over chunks of a split corpus
+// @Description  (the corpus must be split first - see `/tools/split/{corpusId}`).
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus to search in"
+// @Param        q query string true "The translated query"
+// @Param        subcorpus query string false "An ID of a subcorpus"
+// @Param        fcrit query string false "A freq. criterion in Manatee-open format" default(lemma/e 0~0>0)
+// @Param        within query string false "Additional structural restriction in the form `struct.attr=value` (e.g. `doc.genre=fiction`)"
+// @Param        maxItems query int false "maximum number of result items" default(20)
+// @Param        flimit query int false "minimum frequency of result items to be included in the result set" minimum(0) default(1)
+// @Success      200 {object} results.FreqDistrib
+// @Router       /freqs2/{corpusId} [get]
 func (a *Actions) FreqDistribParallel(ctx *gin.Context) {
 	queryProps := a.determineQueryProps(ctx)
 	if queryProps.hasError() {
