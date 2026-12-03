@@ -25,6 +25,7 @@ import (
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"math/rand"
+	"os"
 	"os/exec"
 	"time"
 
@@ -42,9 +43,40 @@ type Worker struct {
 	radapter   *rdb.Adapter
 	ticker     time.Ticker
 	normsCache *NormsCache
+	status     *statusTracker
+}
+
+func (w *Worker) storeStatus(ctx context.Context) {
+	if err := w.radapter.SetWorkerStatus(ctx, w.status.snapshot(), HeartbeatTTL); err != nil {
+		log.Error().Err(err).Str("workerId", w.ID).Msg("failed to store worker heartbeat")
+	}
+}
+
+// runHeartbeat regularly stores the worker status to Redis.
+// It runs independently of the job processing so a worker stuck
+// in a long job is still visible (as busy).
+func (w *Worker) runHeartbeat(ctx context.Context) {
+	ticker := time.NewTicker(HeartbeatInterval)
+	defer ticker.Stop()
+	w.storeStatus(ctx)
+	for {
+		select {
+		case <-ticker.C:
+			w.storeStatus(ctx)
+		case <-ctx.Done():
+			// ctx is already cancelled so we need a new one to clean up
+			ctx2, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if err := w.radapter.DeleteWorkerStatus(ctx2, w.status.snapshot()); err != nil {
+				log.Warn().Err(err).Str("workerId", w.ID).Msg("failed to remove worker heartbeat")
+			}
+			cancel()
+			return
+		}
+	}
 }
 
 func (w *Worker) Start(ctx context.Context) {
+	go w.runHeartbeat(ctx)
 	go func() {
 		for {
 			select {
@@ -72,6 +104,7 @@ func (w *Worker) publishResult(
 	query rdb.Query,
 	t0 time.Time,
 ) error {
+	w.status.setOutcome(res.Err())
 	return w.radapter.PublishResult(
 		query.Channel,
 		rdb.WorkerResult{
@@ -94,6 +127,7 @@ func (w *Worker) publishResult(
 func (w *Worker) runQueryProtected(query rdb.Query) (ansErr error) {
 	defer func() {
 		if r := recover(); r != nil {
+			w.status.panicked()
 			ansErr = merror.PanicValueToErr(r)
 			return
 		}
@@ -223,8 +257,12 @@ func (w *Worker) tryNextQuery() {
 			Str("channel", query.Channel).
 			Any("args", query.Args).
 			Msg("worker found an inactive query")
+		w.status.jobAbandoned()
 		return
 	}
+
+	w.status.jobStarted(query.Func)
+	defer w.status.jobFinished()
 
 	if err := w.runQueryProtected(query); err != nil {
 		// if we're here, a more serious error likely occured,
@@ -253,11 +291,17 @@ func NewWorker(
 	radapter *rdb.Adapter,
 	messages <-chan *redis.Message,
 ) *Worker {
+	host, err := os.Hostname()
+	if err != nil {
+		log.Warn().Err(err).Msg("failed to determine hostname, using 'unknown'")
+		host = "unknown"
+	}
 	return &Worker{
 		ID:         workerID,
 		radapter:   radapter,
 		messages:   messages,
 		ticker:     *time.NewTicker(DefaultTickerInterval),
 		normsCache: NewNormsCache(),
+		status:     newStatusTracker(workerID, host, os.Getpid()),
 	}
 }

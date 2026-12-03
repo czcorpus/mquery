@@ -37,6 +37,7 @@ type healthAdapter interface {
 	Ping(ctx context.Context) error
 	NumQueryListeners(ctx context.Context) (int64, error)
 	QueueLength(ctx context.Context) (int64, error)
+	GetWorkerStatuses(ctx context.Context) ([]rdb.WorkerStatus, error)
 }
 
 type healthCheckItem struct {
@@ -47,6 +48,10 @@ type healthCheckItem struct {
 type workersHealth struct {
 	healthCheckItem
 	Connected int64 `json:"connected"`
+
+	// Busy is the number of workers currently processing a query
+	// (based on worker heartbeats; nil if unavailable)
+	Busy *int `json:"busy,omitempty"`
 }
 
 type queueHealth struct {
@@ -83,6 +88,17 @@ func checkHealth(ctx context.Context, radapter healthAdapter) HealthResponse {
 	} else {
 		ans.Workers.OK = true
 		ans.Workers.Connected = numWorkers
+	}
+
+	// busy workers are informative only (older workers may not send heartbeats)
+	if statuses, err := radapter.GetWorkerStatuses(ctx); err == nil {
+		var numBusy int
+		for _, st := range statuses {
+			if st.IsBusy() {
+				numBusy++
+			}
+		}
+		ans.Workers.Busy = &numBusy
 	}
 
 	// queue length is informative only - it does not affect the overall status

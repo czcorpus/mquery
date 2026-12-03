@@ -19,8 +19,20 @@
 
 package monitoring
 
-import "github.com/czcorpus/hltscl"
+import (
+	"time"
+
+	"github.com/czcorpus/hltscl"
+)
 
 type Conf struct {
 	DB hltscl.PgConf `json:"db"`
+
+	// WorkersSampleIntervalSecs specifies how often the API server stores
+	// the state of workers and of the query queue (default: 30)
+	WorkersSampleIntervalSecs int `json:"workersSampleIntervalSecs"`
+}
+
+func (conf *Conf) WorkersSampleInterval() time.Duration {
+	return time.Duration(conf.WorkersSampleIntervalSecs) * time.Second
 }

@@ -231,10 +231,11 @@ func runApiServer(
 	defer stop()
 
 	var statusWriter rdb.StatusWriter
+	var tsWriter *monitoring.TimescaleDBWriter
 	var err error
 
 	if conf.Monitoring != nil {
-		tsWriter, err := monitoring.NewTimescaleDBWriter(
+		tsWriter, err = monitoring.NewTimescaleDBWriter(
 			ctx,
 			conf.Monitoring.DB,
 			conf.TimezoneLocation(),
@@ -262,6 +263,12 @@ func runApiServer(
 	server := newAPIServer(conf, radapter, infoProvider, statusWriter)
 
 	services := []service{server}
+	if tsWriter != nil {
+		services = append(
+			services,
+			monitoring.NewWorkersSampler(radapter, tsWriter, conf.Monitoring.WorkersSampleInterval()),
+		)
+	}
 	for _, m := range services {
 		m.Start(ctx)
 	}

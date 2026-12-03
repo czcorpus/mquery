@@ -326,6 +326,9 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 
 					} else {
 						ans <- wr
+						// Note: worker and API server may run on different hosts,
+						// so with unsynchronized clocks the value can be negative
+						queueWait := max(wr.ProcBegin.Sub(publishedAt), 0)
 						// Note: we use query.Func (and not wr.Value.Type()) so that
 						// all outcomes of a single function (incl. errors and timeouts)
 						// are reported under the same name.
@@ -336,6 +339,7 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 							End:         wr.ProcEnd,
 							Err:         wr.Value.Err(),
 							IsUserError: wr.HasUserError,
+							QueueWait:   &queueWait,
 						})
 					}
 					tmr.Stop()

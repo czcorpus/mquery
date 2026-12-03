@@ -21,6 +21,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/czcorpus/mquery/rdb"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -30,6 +31,11 @@ type mockHealthAdapter struct {
 	workersErr error
 	queueLen   int64
 	queueErr   error
+	statuses   []rdb.WorkerStatus
+}
+
+func (m *mockHealthAdapter) GetWorkerStatuses(ctx context.Context) ([]rdb.WorkerStatus, error) {
+	return m.statuses, nil
 }
 
 func (m *mockHealthAdapter) Ping(ctx context.Context) error {
@@ -45,8 +51,16 @@ func (m *mockHealthAdapter) QueueLength(ctx context.Context) (int64, error) {
 }
 
 func TestCheckHealthOK(t *testing.T) {
-	ans := checkHealth(context.Background(), &mockHealthAdapter{numWorkers: 4, queueLen: 2})
+	ans := checkHealth(
+		context.Background(),
+		&mockHealthAdapter{
+			numWorkers: 4,
+			queueLen:   2,
+			statuses:   []rdb.WorkerStatus{{ID: "1", CurrentFunc: "concordance"}, {ID: "2"}},
+		},
+	)
 	assert.Equal(t, HealthStatusOK, ans.Status)
+	assert.Equal(t, 1, *ans.Workers.Busy)
 	assert.True(t, ans.Redis.OK)
 	assert.True(t, ans.Workers.OK)
 	assert.Equal(t, int64(4), ans.Workers.Connected)

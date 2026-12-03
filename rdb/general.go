@@ -43,6 +43,10 @@ type JobLog struct {
 
 	// IsTimeout marks jobs for which no worker result arrived in time.
 	IsTimeout bool `json:"isTimeout"`
+
+	// QueueWait is the time between publishing the query and a worker
+	// starting to process it. It is nil if unknown (e.g. timeout).
+	QueueWait *time.Duration `json:"queueWait,omitempty"`
 }
 
 func (jl *JobLog) TimeSpent() time.Duration {
