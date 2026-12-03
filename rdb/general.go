@@ -36,6 +36,17 @@ type JobLog struct {
 	Begin    time.Time `json:"begin"`
 	End      time.Time `json:"end"`
 	Err      error     `json:"error"`
+
+	// IsUserError marks errors caused by user input (e.g. CQL syntax),
+	// so that monitoring can tell them apart from system failures.
+	IsUserError bool `json:"isUserError"`
+
+	// IsTimeout marks jobs for which no worker result arrived in time.
+	IsTimeout bool `json:"isTimeout"`
+
+	// QueueWait is the time between publishing the query and a worker
+	// starting to process it. It is nil if unknown (e.g. timeout).
+	QueueWait *time.Duration `json:"queueWait,omitempty"`
 }
 
 func (jl *JobLog) TimeSpent() time.Duration {

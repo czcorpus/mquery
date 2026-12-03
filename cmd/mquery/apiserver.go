@@ -29,6 +29,7 @@ import (
 	"github.com/czcorpus/mquery/proxied"
 	"github.com/czcorpus/mquery/rdb"
 	"net/http"
+	"os"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -89,6 +90,8 @@ func (api *apiServer) Start(ctx context.Context) {
 		api.conf, api.radapter, api.infoProvider, api.conf.Locales)
 
 	engine.GET("/", mkServerInfo(api.conf))
+
+	engine.GET("/health", mkHealthCheck(api.radapter))
 
 	engine.GET("/privacy-policy", mkPrivacyPolicy(api.conf))
 
@@ -229,21 +232,22 @@ func runApiServer(
 	defer stop()
 
 	var statusWriter rdb.StatusWriter
+	var tsWriter *monitoring.TimescaleDBWriter
 	var err error
 
 	if conf.Monitoring != nil {
-		statusWriter, err = monitoring.NewTimescaleDBWriter(
+		tsWriter, err = monitoring.NewTimescaleDBWriter(
 			ctx,
 			conf.Monitoring.DB,
 			conf.TimezoneLocation(),
-			func(err error) {
-				// TODO
-			},
+			monitoringInstanceName(conf),
 		)
 		if err != nil {
 			log.Fatal().Err(err).Msg("failed to initialize status writer")
 			return
 		}
+		tsWriter.Start(ctx)
+		statusWriter = tsWriter
 		log.Warn().Str("host", conf.Monitoring.DB.Host).Msg("initialized status writer")
 
 	} else {
@@ -261,6 +265,12 @@ func runApiServer(
 	server := newAPIServer(conf, radapter, infoProvider, statusWriter)
 
 	services := []service{server}
+	if tsWriter != nil {
+		services = append(
+			services,
+			monitoring.NewWorkersSampler(radapter, tsWriter, conf.Monitoring.WorkersSampleInterval()),
+		)
+	}
 	for _, m := range services {
 		m.Start(ctx)
 	}
@@ -293,6 +303,23 @@ func runApiServer(
 	case <-shutdownCtx.Done():
 		log.Warn().Msg("Shutdown timed out")
 	}
+}
+
+// monitoringInstanceName returns a name identifying this instance
+// in monitoring data
+func monitoringInstanceName(conf *cnf.Conf) string {
+	if conf.Monitoring.InstanceName != "" {
+		return conf.Monitoring.InstanceName
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	ans := fmt.Sprintf("%s:%d", host, conf.ListenPort)
+	log.Warn().
+		Str("instanceName", ans).
+		Msg("monitoring.instanceName not specified, using default")
+	return ans
 }
 
 func newAPIServer(

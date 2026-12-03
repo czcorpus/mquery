@@ -264,6 +264,7 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 		return nil, err
 	}
 	sub := a.redis.Subscribe(a.ctx, query.Channel)
+	publishedAt := time.Now()
 	if err := a.redis.LPush(a.ctx, DefaultQueueKey, msg.Bytes()).Err(); err != nil {
 		return nil, err
 	}
@@ -293,6 +294,13 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 							Error: cmd.Err(),
 						},
 					}
+					a.statusWriter.Write(JobLog{
+						WorkerID: "-",
+						Func:     query.Func,
+						Begin:    publishedAt,
+						End:      time.Now(),
+						Err:      fmt.Errorf("failed to fetch worker result: %w", cmd.Err()),
+					})
 					tmr.Stop()
 
 				} else {
@@ -311,17 +319,27 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 						a.statusWriter.Write(JobLog{
 							WorkerID: "-",
 							Func:     query.Func,
+							Begin:    publishedAt,
+							End:      time.Now(),
 							Err:      fmt.Errorf("undecodable worker response: %w", err),
 						})
 
 					} else {
 						ans <- wr
+						// Note: worker and API server may run on different hosts,
+						// so with unsynchronized clocks the value can be negative
+						queueWait := max(wr.ProcBegin.Sub(publishedAt), 0)
+						// Note: we use query.Func (and not wr.Value.Type()) so that
+						// all outcomes of a single function (incl. errors and timeouts)
+						// are reported under the same name.
 						a.statusWriter.Write(JobLog{
-							WorkerID: wr.ID,
-							Func:     string(wr.Value.Type()),
-							Begin:    wr.ProcBegin,
-							End:      wr.ProcEnd,
-							Err:      wr.Value.Err(),
+							WorkerID:    wr.ID,
+							Func:        query.Func,
+							Begin:       wr.ProcBegin,
+							End:         wr.ProcEnd,
+							Err:         wr.Value.Err(),
+							IsUserError: wr.HasUserError,
+							QueueWait:   &queueWait,
 						})
 					}
 					tmr.Stop()
@@ -338,9 +356,12 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 					},
 				}
 				a.statusWriter.Write(JobLog{
-					WorkerID: "-",
-					Func:     query.Func,
-					Err:      err,
+					WorkerID:  "-",
+					Func:      query.Func,
+					Begin:     publishedAt,
+					End:       time.Now(),
+					Err:       err,
+					IsTimeout: true,
 				})
 				return
 			}
@@ -398,6 +419,30 @@ func (a *Adapter) PublishResult(channelName string, value WorkerResult) error {
 }
 
 // Subscribe subscribes to query queue.
+// Ping tests whether the Redis server responds.
+func (a *Adapter) Ping(ctx context.Context) error {
+	return a.redis.Ping(ctx).Err()
+}
+
+// NumQueryListeners returns the number of subscribers of the query
+// channel, which equals the number of running (connected) workers.
+func (a *Adapter) NumQueryListeners(ctx context.Context) (int64, error) {
+	cmd := a.redis.PubSubNumSub(ctx, a.channelQuery)
+	if cmd.Err() != nil {
+		return 0, fmt.Errorf("failed to count query channel listeners: %w", cmd.Err())
+	}
+	return cmd.Val()[a.channelQuery], nil
+}
+
+// QueueLength returns the number of queries waiting to be picked up by a worker.
+func (a *Adapter) QueueLength(ctx context.Context) (int64, error) {
+	ans, err := a.redis.LLen(ctx, DefaultQueueKey).Result()
+	if err != nil {
+		return 0, fmt.Errorf("failed to get query queue length: %w", err)
+	}
+	return ans, nil
+}
+
 func (a *Adapter) Subscribe() <-chan *redis.Message {
 	sub := a.redis.Subscribe(a.ctx, a.channelQuery)
 	return sub.Channel()
@@ -415,7 +460,11 @@ func NewAdapter(conf *Conf, ctx context.Context, statusWriter StatusWriter) *Ada
 			Msg("Redis channel for results not specified, using default")
 	}
 	if chQuery == "" {
-		chQuery := DefaultQueryChannel
+		// Redis Pub/Sub ignores database numbers, so instances sharing a Redis
+		// server (each with its own DB) need distinct channels. Otherwise workers
+		// of all the instances would be woken up by each query and counted
+		// as connected workers of each instance (see NumQueryListeners).
+		chQuery = fmt.Sprintf("%s:db%d", DefaultQueryChannel, conf.DB)
 		log.Warn().
 			Str("channel", chQuery).
 			Msg("Redis channel for queries not specified, using default")
