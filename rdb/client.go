@@ -460,7 +460,11 @@ func NewAdapter(conf *Conf, ctx context.Context, statusWriter StatusWriter) *Ada
 			Msg("Redis channel for results not specified, using default")
 	}
 	if chQuery == "" {
-		chQuery := DefaultQueryChannel
+		// Redis Pub/Sub ignores database numbers, so instances sharing a Redis
+		// server (each with its own DB) need distinct channels. Otherwise workers
+		// of all the instances would be woken up by each query and counted
+		// as connected workers of each instance (see NumQueryListeners).
+		chQuery = fmt.Sprintf("%s:db%d", DefaultQueryChannel, conf.DB)
 		log.Warn().
 			Str("channel", chQuery).
 			Msg("Redis channel for queries not specified, using default")

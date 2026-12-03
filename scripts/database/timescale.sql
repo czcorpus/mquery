@@ -6,6 +6,7 @@
 -- one row per finished job (written by the API server)
 CREATE TABLE mquery_operations_stats (
   "time" timestamp with time zone NOT NULL,
+  instance text,          -- MQuery instance (monitoring.instanceName)
   num_jobs int,
   num_errors int,         -- all failed jobs (incl. user errors and timeouts)
   num_user_errors int,    -- jobs failed due to invalid user input (e.g. CQL syntax)
@@ -18,6 +19,7 @@ SELECT create_hypertable('mquery_operations_stats', 'time');
 -- one row per finished job (written by the API server)
 CREATE TABLE mquery_called_funcs (
   "time" timestamp with time zone NOT NULL,
+  instance text,          -- MQuery instance (monitoring.instanceName)
   func text,
   num_calls int
 );
@@ -27,6 +29,7 @@ SELECT create_hypertable('mquery_called_funcs', 'time');
 -- (written by the API server, see monitoring.workersSampleIntervalSecs)
 CREATE TABLE mquery_workers_stats (
   "time" timestamp with time zone NOT NULL,
+  instance text,          -- MQuery instance (monitoring.instanceName)
   num_connected int,      -- workers subscribed to the query channel (NULL on Redis error)
   num_reporting int,      -- workers with a live heartbeat
   num_busy int,           -- workers processing a job
@@ -40,6 +43,7 @@ SELECT create_hypertable('mquery_workers_stats', 'time');
 -- (counters are increments since the previous sample)
 CREATE TABLE mquery_worker_status (
   "time" timestamp with time zone NOT NULL,
+  instance text,          -- MQuery instance (monitoring.instanceName)
   worker text,            -- [host]:[worker ID]
   busy boolean,
   current_func text,
@@ -61,3 +65,5 @@ SELECT create_hypertable('mquery_worker_status', 'time');
 -- ALTER TABLE mquery_operations_stats ADD COLUMN IF NOT EXISTS num_user_errors int;
 -- ALTER TABLE mquery_operations_stats ADD COLUMN IF NOT EXISTS num_timeouts int;
 -- ALTER TABLE mquery_operations_stats ADD COLUMN IF NOT EXISTS queue_wait_secs float;
+-- ALTER TABLE mquery_operations_stats ADD COLUMN IF NOT EXISTS instance text;
+-- ALTER TABLE mquery_called_funcs ADD COLUMN IF NOT EXISTS instance text;

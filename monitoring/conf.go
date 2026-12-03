@@ -28,6 +28,11 @@ import (
 type Conf struct {
 	DB hltscl.PgConf `json:"db"`
 
+	// InstanceName identifies this MQuery instance in the monitoring data
+	// (all instances may write to the same tables). If empty,
+	// "[hostname]:[listenPort]" is used.
+	InstanceName string `json:"instanceName"`
+
 	// WorkersSampleIntervalSecs specifies how often the API server stores
 	// the state of workers and of the query queue (default: 30)
 	WorkersSampleIntervalSecs int `json:"workersSampleIntervalSecs"`

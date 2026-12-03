@@ -29,6 +29,7 @@ import (
 	"github.com/czcorpus/mquery/proxied"
 	"github.com/czcorpus/mquery/rdb"
 	"net/http"
+	"os"
 	"os/signal"
 	"sync"
 	"syscall"
@@ -239,6 +240,7 @@ func runApiServer(
 			ctx,
 			conf.Monitoring.DB,
 			conf.TimezoneLocation(),
+			monitoringInstanceName(conf),
 		)
 		if err != nil {
 			log.Fatal().Err(err).Msg("failed to initialize status writer")
@@ -301,6 +303,23 @@ func runApiServer(
 	case <-shutdownCtx.Done():
 		log.Warn().Msg("Shutdown timed out")
 	}
+}
+
+// monitoringInstanceName returns a name identifying this instance
+// in monitoring data
+func monitoringInstanceName(conf *cnf.Conf) string {
+	if conf.Monitoring.InstanceName != "" {
+		return conf.Monitoring.InstanceName
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	ans := fmt.Sprintf("%s:%d", host, conf.ListenPort)
+	log.Warn().
+		Str("instanceName", ans).
+		Msg("monitoring.instanceName not specified, using default")
+	return ans
 }
 
 func newAPIServer(

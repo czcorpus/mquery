@@ -21,10 +21,14 @@ package rdb
 import "fmt"
 
 type Conf struct {
-	Host                   string `json:"host"`
-	Port                   int    `json:"port"`
-	DB                     int    `json:"db"`
-	Password               string `json:"password"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	DB       int    `json:"db"`
+	Password string `json:"password"`
+	// ChannelQuery is a Pub/Sub channel used to notify workers about new queries.
+	// Note that Redis Pub/Sub is shared by all the databases of a Redis server
+	// so if multiple MQuery instances use the same server, each must have its
+	// own channel. If empty, "mqueryQueries:db[DB number]" is used.
 	ChannelQuery           string `json:"channelQuery"`
 	ChannelResultPrefix    string `json:"channelResultPrefix"`
 	QueryAnswerTimeoutSecs int    `json:"queryAnswerTimeoutSecs"`

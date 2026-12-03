@@ -61,6 +61,7 @@ type TimescaleDBWriter struct {
 	worker   *table
 	location *time.Location
 	errCh    chan tableErr
+	instance string
 
 	// numDropped counts entries we were unable to pass to the
 	// table writers because their buffers were full
@@ -141,6 +142,11 @@ func (sw *TimescaleDBWriter) trySend(t *table, entry *hltscl.Entry) {
 	}
 }
 
+// newEntry creates a new table entry with the common columns
+func (sw *TimescaleDBWriter) newEntry(t *table, ts time.Time) *hltscl.Entry {
+	return t.writer.NewEntry(ts.In(sw.location)).Str("instance", sw.instance)
+}
+
 func boolToInt(v bool) int {
 	if v {
 		return 1
@@ -150,8 +156,8 @@ func boolToInt(v bool) int {
 
 // Write stores information about a single finished job
 func (sw *TimescaleDBWriter) Write(item rdb.JobLog) {
-	now := time.Now().In(sw.location)
-	entry := sw.ops.writer.NewEntry(now).
+	now := time.Now()
+	entry := sw.newEntry(sw.ops, now).
 		Int("num_jobs", 1).
 		Int("num_errors", boolToInt(item.Err != nil)).
 		Int("num_user_errors", boolToInt(item.Err != nil && item.IsUserError)).
@@ -163,7 +169,7 @@ func (sw *TimescaleDBWriter) Write(item rdb.JobLog) {
 	sw.trySend(sw.ops, entry)
 	sw.trySend(
 		sw.funcs,
-		sw.funcs.writer.NewEntry(now).
+		sw.newEntry(sw.funcs, now).
 			Str("func", item.Func).
 			Int("num_calls", 1),
 	)
@@ -171,8 +177,7 @@ func (sw *TimescaleDBWriter) Write(item rdb.JobLog) {
 
 // WriteWorkersSample stores a periodic snapshot of workers and queue state
 func (sw *TimescaleDBWriter) WriteWorkersSample(sample WorkersSample) {
-	ts := sample.Time.In(sw.location)
-	entry := sw.workers.writer.NewEntry(ts).
+	entry := sw.newEntry(sw.workers, sample.Time).
 		Int("num_reporting", sample.NumReporting).
 		Int("num_busy", sample.NumBusy).
 		Float("max_busy_secs", sample.MaxBusy.Seconds()).
@@ -189,7 +194,7 @@ func (sw *TimescaleDBWriter) WriteWorkersSample(sample WorkersSample) {
 	for _, w := range sample.Workers {
 		sw.trySend(
 			sw.worker,
-			sw.worker.writer.NewEntry(ts).
+			sw.newEntry(sw.worker, sample.Time).
 				Str("worker", w.Key).
 				Bool("busy", w.Busy).
 				Str("current_func", w.CurrentFunc).
@@ -208,6 +213,7 @@ func NewTimescaleDBWriter(
 	ctx context.Context,
 	conf hltscl.PgConf,
 	tz *time.Location,
+	instance string,
 ) (*TimescaleDBWriter, error) {
 
 	conn, err := hltscl.CreatePool(conf)
@@ -226,5 +232,6 @@ func NewTimescaleDBWriter(
 		worker:   mkTable(tableWorkerStatus),
 		location: tz,
 		errCh:    make(chan tableErr),
+		instance: instance,
 	}, nil
 }
