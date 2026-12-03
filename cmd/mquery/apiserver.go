@@ -90,6 +90,8 @@ func (api *apiServer) Start(ctx context.Context) {
 
 	engine.GET("/", mkServerInfo(api.conf))
 
+	engine.GET("/health", mkHealthCheck(api.radapter))
+
 	engine.GET("/privacy-policy", mkPrivacyPolicy(api.conf))
 
 	if api.conf.APIDocsURLPath != "" {
@@ -232,18 +234,17 @@ func runApiServer(
 	var err error
 
 	if conf.Monitoring != nil {
-		statusWriter, err = monitoring.NewTimescaleDBWriter(
+		tsWriter, err := monitoring.NewTimescaleDBWriter(
 			ctx,
 			conf.Monitoring.DB,
 			conf.TimezoneLocation(),
-			func(err error) {
-				// TODO
-			},
 		)
 		if err != nil {
 			log.Fatal().Err(err).Msg("failed to initialize status writer")
 			return
 		}
+		tsWriter.Start(ctx)
+		statusWriter = tsWriter
 		log.Warn().Str("host", conf.Monitoring.DB.Host).Msg("initialized status writer")
 
 	} else {
