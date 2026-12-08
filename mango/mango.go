@@ -366,6 +366,76 @@ func CalcFreqDist(corpusID, subcID, query, fcrit string, flimit int) (*Freqs, er
 	return &ret, nil
 }
 
+// WordListItem is a single positional attribute value with its frequency
+type WordListItem struct {
+	Value string  `json:"value"`
+	Freq  float64 `json:"freq"`
+}
+
+// WordList is a result of GetWordList
+type WordList struct {
+	Items []WordListItem
+
+	// TotalTypes is the number of all the values matching the pattern
+	// and frequency limits (i.e. including the ones cut by maxItems)
+	TotalTypes int64
+
+	// TotalFreq is the sum of frequencies of all the matching values
+	TotalFreq int64
+}
+
+// GetWordList finds values of a positional attribute matching a regexp
+// and returns at most maxItems of them sorted by the sortBy frequency type
+// (frq, arf, docf) in descending order. No concordance is calculated
+// here - only the attribute lexicon and precalculated frequencies are used.
+func GetWordList(
+	corpusPath, subcPath, attr, pattern, sortBy string,
+	minFreq, maxFreq int64,
+	maxItems int,
+) (WordList, error) {
+	var cs cStrings
+	defer cs.free()
+	ans := C.word_list(
+		cs.new(corpusPath),
+		cs.new(subcPath),
+		cs.new(attr),
+		cs.new(pattern),
+		cs.new(sortBy),
+		C.longlong(minFreq),
+		C.longlong(maxFreq),
+		C.longlong(maxItems),
+	)
+	defer C.delete_str_vector(ans.items)
+	if ans.err != nil {
+		msg := C.GoString(ans.err)
+		C.free(unsafe.Pointer(ans.err))
+		if ans.errorCode == 1 {
+			return WordList{}, merror.InputError{Msg: msg}
+		}
+		return WordList{}, errors.New(msg)
+	}
+	size := int(C.str_vector_get_size(ans.items))
+	ret := WordList{
+		Items:      make([]WordListItem, 0, size),
+		TotalTypes: int64(ans.totalTypes),
+		TotalFreq:  int64(ans.totalFreq),
+	}
+	for i := 0; i < size; i++ {
+		row := C.GoString(C.str_vector_get_element(ans.items, C.int(i)))
+		// note: the separator is the "\v" char (Manatee wordlist output format)
+		sepIdx := strings.LastIndexByte(row, '\v')
+		if sepIdx < 0 {
+			return WordList{}, fmt.Errorf("invalid word list row: %s", row)
+		}
+		freq, err := strconv.ParseFloat(row[sepIdx+1:], 64)
+		if err != nil {
+			return WordList{}, fmt.Errorf("invalid word list row frequency: %w", err)
+		}
+		ret.Items = append(ret.Items, WordListItem{Value: row[:sepIdx], Freq: freq})
+	}
+	return ret, nil
+}
+
 func normalizeMultiword(w string) string {
 	return strings.TrimSpace(strings.Map(func(c rune) rune {
 		if unicode.IsSpace(c) {

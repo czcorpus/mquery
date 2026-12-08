@@ -554,3 +554,53 @@ func (res TextTypesAvailValues) MarshalJSON() ([]byte, error) {
 		Error:      res.Error,
 	})
 }
+
+// ---------------------------------
+
+type WordListResponse struct {
+	Items []mango.WordListItem `json:"items"`
+
+	// TotalTypes is the number of all the values matching the pattern and
+	// frequency limits (i.e. including the ones cut by maxItems)
+	TotalTypes int64 `json:"totalTypes"`
+
+	// TotalFreq is the sum of frequencies of all the matching values
+	TotalFreq  int64          `json:"totalFreq"`
+	Attr       string         `json:"attr"`
+	SortBy     string         `json:"sortBy"`
+	ResultType rdb.ResultType `json:"resultType"`
+	Error      string         `json:"error,omitempty"`
+} // @name WordList
+
+type WordList struct {
+	Items      []mango.WordListItem
+	TotalTypes int64
+	TotalFreq  int64
+	Attr       string
+	SortBy     string
+	Error      error
+}
+
+func (res WordList) Err() error {
+	return res.Error
+}
+
+func (res WordList) Type() rdb.ResultType {
+	return rdb.ResultTypeWordList
+}
+
+func (res WordList) MarshalJSON() ([]byte, error) {
+	var errStr string
+	if res.Error != nil {
+		errStr = res.Error.Error()
+	}
+	return json.Marshal(WordListResponse{
+		Items:      res.Items,
+		TotalTypes: res.TotalTypes,
+		TotalFreq:  res.TotalFreq,
+		Attr:       res.Attr,
+		SortBy:     res.SortBy,
+		ResultType: res.Type(),
+		Error:      errStr,
+	})
+}

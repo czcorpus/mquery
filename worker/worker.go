@@ -215,6 +215,15 @@ func (w *Worker) runQueryProtected(query rdb.Query) (ansErr error) {
 			ansErr = w.publishResult(results.TextTypesAvailValues{Error: err}, query, t0)
 			return
 		}
+	case rdb.WordListArgs:
+		ans := w.wordList(tArgs)
+		if ans.Error != nil {
+			ans.Error = wrapError(ans.Error)
+		}
+		if err := w.publishResult(ans, query, t0); err != nil {
+			ansErr = w.publishResult(results.WordList{Error: err}, query, t0)
+			return
+		}
 	default:
 		ans := rdb.ErrorResult{
 			Error: merror.InternalError{

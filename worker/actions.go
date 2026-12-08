@@ -359,3 +359,27 @@ func (w *Worker) textTypesAvailValues(args rdb.TextTypesAvailValuesArgs) results
 	}
 	return ans
 }
+
+func (w *Worker) wordList(args rdb.WordListArgs) results.WordList {
+	ans := results.WordList{
+		Items:  []mango.WordListItem{},
+		Attr:   args.Attr,
+		SortBy: args.SortBy,
+	}
+	if args.MaxItems <= 0 {
+		ans.Error = merror.InputError{Msg: "maxItems must be a positive number"}
+		return ans
+	}
+	wl, err := mango.GetWordList(
+		args.CorpusPath, args.SubcPath, args.Attr, args.Pattern, args.SortBy,
+		args.MinFreq, args.MaxFreq, args.MaxItems,
+	)
+	if err != nil {
+		ans.Error = err
+		return ans
+	}
+	ans.Items = wl.Items
+	ans.TotalTypes = wl.TotalTypes
+	ans.TotalFreq = wl.TotalFreq
+	return ans
+}
