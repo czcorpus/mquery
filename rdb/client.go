@@ -74,6 +74,19 @@ type FreqDistribArgs struct {
 
 // --------------
 
+type WordListArgs struct {
+	CorpusPath string
+	SubcPath   string
+	Attr       string
+	Pattern    string
+	SortBy     string
+	MinFreq    int64
+	MaxFreq    int64
+	MaxItems   int
+}
+
+// --------------
+
 type CollocationsArgs struct {
 	CorpusPath string
 	SubcPath   string

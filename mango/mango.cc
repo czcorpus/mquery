@@ -34,6 +34,8 @@
 #include <algorithm>
 #include <random>
 #include <vector>
+#include <stdexcept>
+#include <sys/stat.h>
 
 using namespace std;
 
@@ -720,6 +722,123 @@ void conc_examples_free(KWICRowsV value, int numItems) {
     free(tValue);
 }
 
+
+/**
+ * WordListUserError represents an error caused by request
+ * arguments (or by data not matching them)
+ */
+class WordListUserError : public std::runtime_error {
+public:
+    explicit WordListUserError(const string &msg) : std::runtime_error(msg) {}
+};
+
+/**
+ * Return the number of entries of a frequency data file as it would be
+ * opened by Manatee's `get_stat()` (for "frq", the 64-bit variant has
+ * priority). Returns -1 if no such file exists.
+ */
+static PosInt freq_file_num_entries(const string &freqPath, const char *frqType) {
+    vector<pair<string, int>> candidates;
+    if (strcmp(frqType, "frq") == 0) {
+        candidates = {{".frq64", 8}, {".frq", 4}};
+
+    } else { // arf (float), docf (uint32)
+        candidates = {{string(".") + frqType, 4}};
+    }
+    for (const auto &c : candidates) {
+        struct stat st;
+        if (stat((freqPath + c.first).c_str(), &st) == 0) {
+            return st.st_size / c.second;
+        }
+    }
+    return -1;
+}
+
+WordListRetval word_list(
+    const char* corpusPath,
+    const char* subcPath,
+    const char* attr,
+    const char* pattern,
+    const char* sortBy,
+    PosInt minFreq,
+    PosInt maxFreq,
+    PosInt maxItems
+) {
+    WordListRetval ans {nullptr, 0, 0, nullptr, 0};
+    Corpus* corp = nullptr;
+    SubCorpus* subc = nullptr;
+    Frequency* freq = nullptr;
+    vector<string>* items = nullptr;
+    try {
+        corp = new Corpus(string(corpusPath));
+        Corpus* srch = corp;
+        if (subcPath && *subcPath != '\0') {
+            subc = new SubCorpus(corp, subcPath);
+            srch = subc;
+        }
+        PosAttr* pa = nullptr;
+        try {
+            pa = srch->get_attr(attr); // owned by the corpus
+
+        } catch (AttrNotFound &e) {
+            throw WordListUserError(string("attribute not found: ") + attr);
+        }
+        // Whole-corpus "frq" is read from the reverse index (always consistent),
+        // all the other cases rely on precalculated files which may be missing
+        // or even belong to different data (e.g. a subcorpus created for a
+        // different corpus).
+        // Note: error messages must not contain server paths.
+        if (subc || strcmp(sortBy, "frq") != 0) {
+            PosInt numEntries = freq_file_num_entries(pa->get_freqpath(), sortBy);
+            if (numEntries < 0 && subc && strcmp(sortBy, "frq") == 0) {
+                // subcorpus "frq" data can be calculated on demand (once),
+                // other types must be prepared via Manatee tools (mkstats)
+                subc->compile_frq(attr);
+                numEntries = freq_file_num_entries(pa->get_freqpath(), sortBy);
+            }
+            if (numEntries < 0) {
+                throw WordListUserError(
+                    string("frequency data '") + sortBy + "' not available for attribute " + attr);
+            }
+            if (numEntries != pa->id_range()) {
+                throw WordListUserError(
+                    string("frequency data '") + sortBy + "' for attribute " + attr +
+                    " do not match the attribute lexicon (" + to_string(numEntries) +
+                    " vs. " + to_string(pa->id_range()) + " items)" +
+                    (subc ? " - the subcorpus probably belongs to a different corpus" : ""));
+            }
+        }
+        freq = pa->get_stat(sortBy);
+        items = new vector<string>();
+        vector<Frequency*> addfreqs;
+        vector<string> whitelist;
+        vector<string> blacklist;
+        NumOfPos totalTypes = 0;
+        NumOfPos totalFreq = 0;
+        wordlist(
+            pa, pattern, addfreqs, freq, whitelist, blacklist,
+            minFreq, maxFreq, maxItems, nullptr,
+            *items, totalTypes, totalFreq);
+        ans.items = static_cast<void*>(items);
+        ans.totalTypes = totalTypes;
+        ans.totalFreq = totalFreq;
+
+    } catch (WordListUserError &e) {
+        delete items;
+        ans.items = nullptr;
+        ans.err = strdup(e.what());
+        ans.errorCode = 1;
+
+    } catch (std::exception &e) {
+        delete items;
+        ans.items = nullptr;
+        ans.err = strdup(e.what());
+    }
+    delete freq;
+    delete subc;
+    delete corp;
+    return ans;
+}
 
 void delete_str_vector(MVector v) {
     vector<string>* vectorObj = (vector<string>*)v;

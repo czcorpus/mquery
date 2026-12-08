@@ -165,6 +165,9 @@ func (api *apiServer) Start(ctx context.Context) {
 		"/text-types-avail-values/:corpusId", ceActions.TextTypesAvailValues)
 
 	engine.GET(
+		"/word-list/:corpusId", ceActions.WordList)
+
+	engine.GET(
 		"/collocations/:corpusId", ceActions.Collocations)
 
 	engine.GET(

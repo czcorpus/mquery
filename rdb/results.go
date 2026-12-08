@@ -32,6 +32,7 @@ const (
 	ResultTypeTextTypeNorms            ResultType = "textTypeNorms"
 	ResultTypeTokenContext             ResultType = "tokenContext"
 	ResultTypeTextTypesAvailValues     ResultType = "textTypesAvailValues"
+	ResultTypeWordList                 ResultType = "wordList"
 	ResultTypeError                    ResultType = "error"
 )
 

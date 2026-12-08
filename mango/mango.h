@@ -154,6 +154,57 @@ PosInt int_vector_get_size(MVector v);
 FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit);
 
 /**
+ * WordListRetval contains result of the `word_list` function.
+ * The `items` vector (use str_vector_* functions to access it)
+ * contains rows in the form "value\vfreq".
+ */
+typedef struct WordListRetval {
+    MVector items;
+    // totalTypes is the number of all the attribute values matching
+    // the pattern and the frequency limits (not just the returned ones)
+    PosInt totalTypes;
+    // totalFreq is the sum of frequencies of all the matching values
+    PosInt totalFreq;
+    const char * err;
+    // errorCode: 0 = general error, 1 = user error (invalid attribute,
+    // missing or mismatching frequency data)
+    int errorCode;
+} WordListRetval;
+
+/**
+ * @brief Find positional attribute values matching a regular expression
+ * and return them along with their frequencies. Unlike `freq_dist`, this
+ * function does not create any concordance - it works only with the
+ * attribute lexicon and precalculated frequencies.
+ *
+ * In case of a subcorpus and `sortBy` == "frq", missing frequency data
+ * are calculated (and stored along with the subcorpus) automatically.
+ * Existing frequency data are verified to match the attribute lexicon
+ * size (a mismatch typically means the subcorpus belongs to a different
+ * corpus) - in such case, an error is returned and the data are left
+ * untouched.
+ *
+ * @param corpusPath
+ * @param subcPath an optional path to a saved subcorpus (empty string for none)
+ * @param attr a positional attribute (e.g. word, lemma)
+ * @param pattern a regular expression the whole value must match
+ * @param sortBy a frequency type (frq, arf, docf)
+ * @param minFreq
+ * @param maxFreq (0 means no limit)
+ * @param maxItems
+ * @return WordListRetval
+ */
+WordListRetval word_list(
+    const char* corpusPath,
+    const char* subcPath,
+    const char* attr,
+    const char* pattern,
+    const char* sortBy,
+    PosInt minFreq,
+    PosInt maxFreq,
+    PosInt maxItems);
+
+/**
  * @brief Based on provided query, return at most `limit` sentences matching the query.
  * The returned string is always in form "[kwic_token_id] [rest...]" - so to parse the
  * data properly, the ID must be cut from the rest of the data.
