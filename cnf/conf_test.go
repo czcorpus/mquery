@@ -75,3 +75,24 @@ func TestIsInternalRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveLocale(t *testing.T) {
+	locales := LocalesConf{{Name: "en", IsDefault: true}, {Name: "cs"}}
+	for _, tc := range []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"cs", "cs", true},
+		{"cs-CZ", "cs", true},
+		{"cs_CZ", "cs", true},
+		{"en-US", "en", true},
+		{"de-DE", "", false},
+		{"", "", false},
+	} {
+		got, ok := locales.ResolveLocale(tc.in)
+		assert.Equal(t, tc.want, got, tc.in)
+		assert.Equal(t, tc.ok, ok, tc.in)
+		assert.Equal(t, tc.ok, locales.SupportsLocale(tc.in), tc.in)
+	}
+}
