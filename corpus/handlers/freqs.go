@@ -55,6 +55,7 @@ const (
 // @Param        matchCase query int false " " enums(0, 1)
 // @Param        maxItems query int false "maximum number of result items" default(20)
 // @Param        flimit query int false "minimum frequency of result items to be included in the result set" minimum(0) default(1)
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.FreqDistribResponse
 // @Router       /freqs/{corpusId} [get]
 func (a *Actions) FreqDistrib(ctx *gin.Context) {
@@ -95,17 +96,23 @@ func (a *Actions) FreqDistrib(ctx *gin.Context) {
 		return
 	}
 
+	ccTTL, ok := a.concCacheTTL(ctx)
+	if !ok {
+		return
+	}
+
 	corpusPath := a.conf.GetRegistryPath(queryProps.corpus)
 	wait, err := a.radapter.PublishQuery(
 		rdb.Query{
 			Func: "freqDistrib",
 			Args: rdb.FreqDistribArgs{
-				CorpusPath: corpusPath,
-				SubcPath:   queryProps.savedSubcorpus,
-				Query:      queryProps.query,
-				Crit:       fcrit,
-				FreqLimit:  flimit,
-				MaxItems:   maxItems,
+				CorpusPath:   corpusPath,
+				SubcPath:     queryProps.savedSubcorpus,
+				Query:        queryProps.query,
+				Crit:         fcrit,
+				FreqLimit:    flimit,
+				MaxItems:     maxItems,
+				ConcCacheTTL: ccTTL,
 			},
 		},
 		GetCTXStoredTimeout(ctx),
@@ -129,6 +136,7 @@ func (a *Actions) FreqDistrib(ctx *gin.Context) {
 		)
 		return
 	}
+	setConcCacheHeader(ctx, result.ConcCacheStatus)
 	uniresp.WriteJSONResponse(
 		ctx.Writer,
 		&result,

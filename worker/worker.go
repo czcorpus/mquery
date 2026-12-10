@@ -21,6 +21,7 @@ package worker
 import (
 	"context"
 	"fmt"
+	"github.com/czcorpus/mquery/corpus/conccache"
 	"github.com/czcorpus/mquery/merror"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
@@ -44,6 +45,7 @@ type Worker struct {
 	ticker     time.Ticker
 	normsCache *NormsCache
 	status     *statusTracker
+	concCache  *conccache.Cache
 }
 
 func (w *Worker) storeStatus(ctx context.Context) {
@@ -77,6 +79,7 @@ func (w *Worker) runHeartbeat(ctx context.Context) {
 
 func (w *Worker) Start(ctx context.Context) {
 	go w.runHeartbeat(ctx)
+	go w.concCache.RunSweeper(ctx)
 	go func() {
 		for {
 			select {
@@ -299,6 +302,7 @@ func NewWorker(
 	workerID string,
 	radapter *rdb.Adapter,
 	messages <-chan *redis.Message,
+	concCache *conccache.Cache,
 ) *Worker {
 	host, err := os.Hostname()
 	if err != nil {
@@ -312,5 +316,6 @@ func NewWorker(
 		ticker:     *time.NewTicker(DefaultTickerInterval),
 		normsCache: NewNormsCache(),
 		status:     newStatusTracker(workerID, host, os.Getpid()),
+		concCache:  concCache,
 	}
 }

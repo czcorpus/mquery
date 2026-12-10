@@ -26,6 +26,7 @@ import (
 	"sync"
 
 	"github.com/czcorpus/cnc-gokit/fs"
+	"github.com/czcorpus/mquery/corpus/conccache"
 	"github.com/rs/zerolog/log"
 )
 
@@ -77,6 +78,10 @@ type CorporaSetup struct {
 	SavedSubcorporaDir string    `json:"savedSubcorporaDir"`
 	AudioFilesDir      string    `json:"audioFilesDir"`
 	ZeroConfCorpora    bool      `json:"zeroConfCorpora"`
+
+	// ConcCache configures an opt-in cache of calculated concordances
+	// (see the MQuery-Conc-Cache HTTP header)
+	ConcCache *conccache.Conf `json:"concCache"`
 
 	autoConfCache     map[string]*MQCorpusSetup
 	autoConfCacheLock sync.Mutex
@@ -196,5 +201,8 @@ func (cs *CorporaSetup) ValidateAndDefaults(confContext string) error {
 		}
 	}
 	cs.Resources.expandVariants(cs.RegistryDir)
+	if err := cs.ConcCache.ValidateAndDefaults(confContext + ".concCache"); err != nil {
+		return err
+	}
 	return nil
 }

@@ -36,8 +36,133 @@
 #include <vector>
 #include <stdexcept>
 #include <sys/stat.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <cerrno>
+#include <cstdio>
 
 using namespace std;
+
+
+static bool file_exists(const char* path) {
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+static void set_cache_err(ConcCacheInfo &info, const string &msg) {
+    if (info.err != nullptr) {
+        free((void*)info.err);
+    }
+    info.err = strdup(msg.c_str());
+}
+
+/**
+ * open_conc returns a synced concordance for the query - either loaded
+ * from a cache file (if cc.path is set, cc.allowLoad is true and the file
+ * is a valid finished concordance) or freshly calculated (and possibly stored).
+ *
+ * The cache is strictly best-effort: any problem with it (missing file,
+ * corrupted file, failed write) is reported via `info` and the concordance
+ * is calculated normally. Only errors of the calculation itself are thrown.
+ *
+ * Notes on concurrent access (see PLAN-conc-cache.md):
+ * - Manatee reads the whole file in the constructor, so a concurrent
+ *   unlink()/rename() of the file cannot affect an ongoing load.
+ * - New files are written to cc.tmpPath and atomically renamed to cc.path,
+ *   so readers never see partial files.
+ *
+ * The returned concordance is the "base" one - callers may modify it
+ * afterwards (shuffle, collocation filter,...) as it has been already stored.
+ */
+static Concordance* open_conc(
+    Corpus* corp, // corpus or subcorpus (filter_query is virtual)
+    const char* query,
+    const ConcCacheArgs &cc,
+    ConcCacheInfo &info
+) {
+    info.status = CONC_CACHE_NONE;
+    info.err = nullptr;
+    const bool useCache = cc.path != nullptr && *cc.path != '\0';
+
+    if (useCache && cc.allowLoad) {
+        try {
+            Concordance* conc = new Concordance(corp, cc.path);
+            if (conc->finished()) {
+                info.status = CONC_CACHE_HIT;
+                return conc;
+            }
+            delete conc;
+            unlink(cc.path);
+            set_cache_err(info, string("unfinished cached concordance removed: ") + cc.path);
+
+        } catch (std::exception &e) {
+            // missing file = regular miss; existing file = corrupted one
+            if (file_exists(cc.path)) {
+                unlink(cc.path);
+                set_cache_err(info, string("invalid cached concordance removed: ") + e.what());
+            }
+        }
+    }
+
+    Concordance* conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
+    try {
+        conc->sync();
+
+    } catch (...) {
+        delete conc;
+        throw;
+    }
+    if (!useCache) {
+        return conc;
+    }
+    if (cc.maxStoreSize < 0) {
+        info.status = CONC_CACHE_MISS;
+        return conc;
+    }
+    if (conc->size() > cc.maxStoreSize) {
+        info.status = CONC_CACHE_SKIP_SIZE;
+        return conc;
+    }
+    // note: get_aligned() always contains also the main corpus
+    std::vector<std::string> aligned;
+    conc->get_aligned(aligned);
+    if (aligned.size() > 1) {
+        // loading aligned data requires Manatee to resolve aligned corpora
+        // by their names (registry) which MQuery does not rely on
+        info.status = CONC_CACHE_SKIP_ALIGNED;
+        return conc;
+    }
+    if (cc.tmpPath == nullptr || *cc.tmpPath == '\0') {
+        info.status = CONC_CACHE_STORE_FAILED;
+        set_cache_err(info, "missing temporary path for storing concordance");
+        return conc;
+    }
+    try {
+        conc->save(cc.tmpPath);
+        // the mtime must be set before the file becomes visible under
+        // its final name - otherwise a concurrent cleanup could consider
+        // the fresh file expired
+        struct timespec times[2];
+        times[0].tv_sec = cc.storeExpiry;
+        times[0].tv_nsec = 0;
+        times[1] = times[0];
+        if (utimensat(AT_FDCWD, cc.tmpPath, times, 0) != 0) {
+            throw std::runtime_error(
+                string("failed to set expiry of ") + cc.tmpPath + ": " + strerror(errno));
+        }
+        if (rename(cc.tmpPath, cc.path) != 0) {
+            throw std::runtime_error(
+                string("failed to rename ") + cc.tmpPath + ": " + strerror(errno));
+        }
+        info.status = CONC_CACHE_STORED;
+
+    } catch (std::exception &e) {
+        unlink(cc.tmpPath);
+        info.status = CONC_CACHE_STORE_FAILED;
+        set_cache_err(info, string("failed to store concordance: ") + e.what());
+    }
+    return conc;
+}
 
 
 CorpusRetval open_corpus(const char* corpusPath) {
@@ -89,7 +214,7 @@ CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop) {
     }
 }
 
-ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, const char* query) {
+ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, const char* query, ConcCacheArgs cc) {
     string cPath(corpusPath);
     ConcSizeRetVal ans;
     ans.err = nullptr;
@@ -97,6 +222,8 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, co
     ans.corpusSize = 0;
     ans.searchSize = 0;
     ans.arf = 0.0;
+    ans.concCache.status = CONC_CACHE_NONE;
+    ans.concCache.err = nullptr;
     Corpus* corp = nullptr;
     SubCorpus* subc = nullptr;
     Concordance* conc = nullptr;
@@ -108,12 +235,8 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, co
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
             ans.searchSize = subc->search_size();
-            conc = new Concordance(subc, subc->filter_query(eval_cqpquery(query, subc)));
-
-        } else {
-            conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
         }
-        conc->sync();
+        conc = open_conc(subc != nullptr ? subc : corp, query, cc, ans.concCache);
         ans.value = conc->size();
         ans.arf = conc->compute_ARF();
 
@@ -151,8 +274,11 @@ CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath
     return ans;
 }
 
-FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit) {
+FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit, ConcCacheArgs cc) {
     string cPath(corpusPath);
+    ConcCacheInfo ccInfo;
+    ccInfo.status = CONC_CACHE_NONE;
+    ccInfo.err = nullptr;
     Corpus* corp = nullptr;
     Concordance* conc = nullptr;
     SubCorpus* subc = nullptr;
@@ -173,16 +299,14 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* 
 
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
-            conc = new Concordance(subc, subc->filter_query(eval_cqpquery(query, subc)));
-            conc->sync();
+            conc = open_conc(subc, query, cc, ccInfo);
             subc->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
             concSize = conc->size();
             corpSize = corp->size();
             searchSize = subc->search_size();
 
         } else {
-            conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
-            conc->sync();
+            conc = open_conc(corp, query, cc, ccInfo);
             corp->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
             concSize = conc->size();
             corpSize = corp->size();
@@ -195,7 +319,8 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* 
             concSize,
             corpSize,
             searchSize,
-            nullptr
+            nullptr,
+            ccInfo
         };
         delete conc;
         delete subc;
@@ -216,7 +341,8 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* 
             0,
             0,
             0,
-            strdup(e.what())
+            strdup(e.what()),
+            ccInfo
         };
         return ans;
     }
@@ -377,11 +503,15 @@ KWICRowsRetval conc_examples(
     PosInt maxContext,
     int shuffle,
     unsigned long long shuffleSeed,
-    const char* viewContextStruct) {
+    const char* viewContextStruct,
+    ConcCacheArgs cc) {
 
     string cPath(corpusPath);
     Corpus* corp = nullptr;
     Concordance* conc = nullptr;
+    ConcCacheInfo ccInfo;
+    ccInfo.status = CONC_CACHE_NONE;
+    ccInfo.err = nullptr;
     SubCorpus* subc = nullptr;
     Corpus* alignedCorp = nullptr;
     char** lines = nullptr;
@@ -394,12 +524,8 @@ KWICRowsRetval conc_examples(
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
             searchSize = subc->search_size();
-            conc = new Concordance(subc, subc->filter_query(eval_cqpquery(query, subc)));
-
-        } else {
-            conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
         }
-        conc->sync();
+        conc = open_conc(subc != nullptr ? subc : corp, query, cc, ccInfo);
         if (conc->size() == 0 && fromLine == 0) {
             KWICRowsRetval ans {
                 nullptr,
@@ -412,6 +538,7 @@ KWICRowsRetval conc_examples(
             delete conc;
             delete subc;
             delete corp;
+            ans.concCache = ccInfo;
             return ans;
         }
         if (conc->size() <= fromLine) {
@@ -430,6 +557,7 @@ KWICRowsRetval conc_examples(
             delete conc;
             delete subc;
             delete corp;
+            ans.concCache = ccInfo;
             return ans;
         }
         if (shuffle) {
@@ -499,6 +627,7 @@ KWICRowsRetval conc_examples(
             0,
             searchSize
         };
+        ans.concCache = ccInfo;
         return ans;
 
     } catch (std::exception &e) {
@@ -521,6 +650,7 @@ KWICRowsRetval conc_examples(
             strdup(e.what()),
             0
         };
+        ans.concCache = ccInfo;
         return ans;
     }
 }
@@ -541,11 +671,15 @@ KWICRowsRetval conc_examples_with_coll_phrase(
     PosInt maxContext,
     int shuffle,
     unsigned long long shuffleSeed,
-    const char* viewContextStruct) {
+    const char* viewContextStruct,
+    ConcCacheArgs cc) {
 
         string cPath(corpusPath);
         Corpus* corp = nullptr;
         Concordance* conc = nullptr;
+        ConcCacheInfo ccInfo;
+        ccInfo.status = CONC_CACHE_NONE;
+        ccInfo.err = nullptr;
         SubCorpus* subc = nullptr;
         KWICLines* kl = nullptr;
         char** lines = nullptr;
@@ -557,12 +691,8 @@ KWICRowsRetval conc_examples_with_coll_phrase(
             if (subcPath && *subcPath != '\0') {
                 subc = new SubCorpus(corp, subcPath);
                 searchSize = subc->search_size();
-                conc = new Concordance(subc, subc->filter_query(eval_cqpquery(query, subc)));
-
-            } else {
-                conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
             }
-            conc->sync();
+            conc = open_conc(subc != nullptr ? subc : corp, query, cc, ccInfo);
 
             // collocation - must be applied before any size checks
             // as the filter removes lines without the collocation
@@ -582,6 +712,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
                 delete conc;
                 delete subc;
                 delete corp;
+                ans.concCache = ccInfo;
                 return ans;
             }
             if (conc->size() <= fromLine) {
@@ -600,6 +731,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
                 delete conc;
                 delete subc;
                 delete corp;
+                ans.concCache = ccInfo;
                 return ans;
             }
 
@@ -683,6 +815,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
                 0,
                 searchSize
             };
+            ans.concCache = ccInfo;
             return ans;
 
         } catch (std::exception &e) {
@@ -702,6 +835,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
                 strdup(e.what()),
                 0
             };
+            ans.concCache = ccInfo;
             return ans;
         }
     }
@@ -881,10 +1015,13 @@ CollsRetVal collocations(
     PosInt minbgr,
     int fromw,
     int tow,
-    int maxitems
+    int maxitems,
+    ConcCacheArgs cc
 ) {
     CollsRetVal ans;
     ans.err = nullptr;
+    ans.concCache.status = CONC_CACHE_NONE;
+    ans.concCache.err = nullptr;
     ans.items = nullptr;
     ans.resultSize = 0;
     string cPath(corpusPath);
@@ -899,13 +1036,9 @@ CollsRetVal collocations(
 
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
-            conc = new Concordance(subc, subc->filter_query(eval_cqpquery(query, subc)));
-
-        } else {
-            conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
         }
+        conc = open_conc(subc != nullptr ? subc : corp, query, cc, ans.concCache);
         ans.corpusSize = corp->size();
-        conc->sync();
         ans.concSize = conc->size();
         ans.searchSize = subc != nullptr ? subc->search_size() : corp->size();
         collocs = new CollocItems(conc, string(attrName), sortFunCode, minfreq, minbgr, fromw, tow, maxitems);

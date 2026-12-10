@@ -158,6 +158,38 @@ If a reverse proxy shares an IP with a local network (e.g. runs on the same host
 
 For the most recent API Docs, please see https://korpus.cz/mquery-test/docs/
 
+### Concordance cache
+
+By default, MQuery calculates the concordance anew for each request. A client that plans to
+run more operations on the same query (e.g. a concordance, then frequencies and collocations)
+can ask MQuery to keep the calculated concordance for some time using the `MQuery-Conc-Cache`
+request header:
+
+```
+MQuery-Conc-Cache: 10m
+```
+
+The value is a duration (`90s`, `10m`, `1h`) or a number of seconds, capped by `corpora.concCache.maxTTLSecs`.
+The header is accepted by `/concordance`, `/conc-examples`, `/sentences`, `/term-frequency`,
+`/freqs`, `/text-types` and `/collocations`, and a concordance stored by one of these endpoints
+is reused by all the others. Any request for the same corpus, subcorpus and query uses an existing
+cached concordance, even without the header. The header only controls storing a concordance and
+extending how long it is kept. The response header of the same name reports what happened
+(`hit`, `miss`, `stored`, `skipped; reason=too-large`, `skipped; reason=aligned`, `disabled`, ...).
+
+The cache is enabled by the `corpora.concCache` configuration section (see `conf.sample.json`).
+Each cached file takes about 16 bytes per concordance line, so `maxConcSize` and `maxDiskBytes`
+should be set with the available disk space in mind. Concordances involving aligned corpora are not
+cached. If workers run on multiple machines, the cache directory must be shared by all of them,
+otherwise a cached concordance is only found by workers on the machine that stored it.
+
+Expired files are removed by a periodic sweep (`sweepIntervalSecs`). Workers sharing a cache
+directory coordinate via `flock()` on a `.sweep.lock` file in that directory, so only one of
+them sweeps per interval. Placing the cache directory on a filesystem where `flock()` is
+unavailable or unreliable (e.g. older NFS setups or some FUSE-based filesystems) is not
+recommended. The cache stays correct there, but workers may sweep concurrently and evict
+more data than needed when the disk limit is exceeded. A local filesystem is the best choice.
+
 ## MCP Support
 
 MQuery ships a separate `mqmcp` binary (`cmd/mqmcp`) exposing corpus querying as [MCP](https://modelcontextprotocol.io/) tools, so LLM agents can call the MQuery API directly. It acts as a thin client that translates MCP tool calls into HTTP requests against a running MQuery API instance.

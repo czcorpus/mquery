@@ -34,6 +34,47 @@ typedef void* AttrValMapIterator;
 typedef long long int PosInt;
 
 /**
+ * Concordance file cache - status codes reported in ConcCacheInfo.status
+ */
+#define CONC_CACHE_NONE 0         // caching not involved (no path)
+#define CONC_CACHE_HIT 1          // the concordance was loaded from the cache file
+#define CONC_CACHE_MISS 2         // computed, storing not requested
+#define CONC_CACHE_STORED 3       // computed and stored
+#define CONC_CACHE_SKIP_SIZE 4    // computed, not stored - too large
+#define CONC_CACHE_SKIP_ALIGNED 5 // computed, not stored - contains aligned data
+#define CONC_CACHE_STORE_FAILED 6 // computed, storing failed (see err)
+
+/**
+ * ConcCacheArgs specifies how a concordance file cache should be used
+ * when obtaining a concordance.
+ */
+typedef struct ConcCacheArgs {
+    // path is the cache file path; empty string or NULL disables caching
+    const char * path;
+    // tmpPath is a unique path (in the same directory as `path`)
+    // a new concordance is first written to (and then renamed to `path`)
+    const char * tmpPath;
+    // allowLoad - if 0, an existing file will be ignored (e.g. expired one)
+    int allowLoad;
+    // maxStoreSize - max. concordance size to be stored; < 0 means "do not store"
+    PosInt maxStoreSize;
+    // storeExpiry is a UNIX timestamp set as the stored file's mtime
+    // (the mtime encodes the expiration time of the file)
+    PosInt storeExpiry;
+} ConcCacheArgs;
+
+/**
+ * ConcCacheInfo reports what happened with the concordance cache.
+ * The `err` is an informative message on non-fatal cache problems
+ * (corrupted file, failed write) - the operation itself succeeded
+ * in such case. It must be freed by the caller.
+ */
+typedef struct ConcCacheInfo {
+    int status;
+    const char * err;
+} ConcCacheInfo;
+
+/**
  * CorpusRetval wraps both
  * a returned Manatee corpus object
  * and possible error
@@ -68,6 +109,7 @@ typedef struct ConcSizeRetVal {
     // (or the corpus size if no subcorpus is involved)
     PosInt searchSize;
     const char * err;
+    ConcCacheInfo concCache;
 } ConcSizeRetVal;
 
 typedef struct CompileFrqRetVal {
@@ -82,6 +124,7 @@ typedef struct FreqsRetval {
     PosInt corpusSize;
     PosInt searchSize;
     const char * err;
+    ConcCacheInfo concCache;
 } FreqsRetval;
 
 
@@ -98,6 +141,7 @@ typedef struct CollsRetVal {
     PosInt corpusSize;
     PosInt searchSize;
     const char * err;
+    ConcCacheInfo concCache;
 } CollsRetVal;
 
 typedef struct KWICRowsRetval {
@@ -111,6 +155,7 @@ typedef struct KWICRowsRetval {
     // searchSize is the size of the searched subcorpus
     // (or the corpus size if no subcorpus is involved)
     PosInt searchSize;
+    ConcCacheInfo concCache;
 } KWICRowsRetval;
 
 typedef struct CorpRegionRetval {
@@ -135,7 +180,7 @@ CorpusSizeRetrval get_corpus_size(const char* corpusPath);
 
 CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop);
 
-ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, const char* query);
+ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, const char* query, ConcCacheArgs cc);
 
 CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath, const char* attr);
 
@@ -151,7 +196,7 @@ PosInt int_vector_get_element(MVector v, int i);
 
 PosInt int_vector_get_size(MVector v);
 
-FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit);
+FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit, ConcCacheArgs cc);
 
 /**
  * WordListRetval contains result of the `word_list` function.
@@ -231,7 +276,8 @@ KWICRowsRetval conc_examples(
     PosInt maxContext,
     int shuffle,
     unsigned long long shuffleSeed,
-    const char* viewContextStruct);
+    const char* viewContextStruct,
+    ConcCacheArgs cc);
 
 void conc_examples_free(KWICRowsV value, int numItems);
 
@@ -252,7 +298,8 @@ KWICRowsRetval conc_examples_with_coll_phrase(
     PosInt maxContext,
     int shuffle,
     unsigned long long shuffleSeed,
-    const char* viewContextStruct);
+    const char* viewContextStruct,
+    ConcCacheArgs cc);
 
 CorpRegionRetval get_corp_region(
     const char* corpusPath,
@@ -273,7 +320,8 @@ CollsRetVal collocations(
     PosInt minbgr,
     int fromw,
     int tow,
-    int maxitems
+    int maxitems,
+    ConcCacheArgs cc
 );
 
 CollItem get_coll_item(CollsRetVal data, int idx);

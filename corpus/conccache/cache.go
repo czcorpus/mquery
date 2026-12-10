@@ -1,0 +1,231 @@
+// Copyright 2026 Tomas Machalek <tomas.machalek@gmail.com>
+// Copyright 2026 Institute of the Czech National Corpus,
+//                Faculty of Arts, Charles University
+//   This file is part of MQUERY.
+//
+//  MQUERY is free software: you can redistribute it and/or modify
+//  it under the terms of the GNU General Public License as published by
+//  the Free Software Foundation, either version 3 of the License, or
+//  (at your option) any later version.
+//
+//  MQUERY is distributed in the hope that it will be useful,
+//  but WITHOUT ANY WARRANTY; without even the implied warranty of
+//  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+//  GNU General Public License for more details.
+//
+//  You should have received a copy of the GNU General Public License
+//  along with MQUERY.  If not, see <https://www.gnu.org/licenses/>.
+
+package conccache
+
+import (
+	"crypto/rand"
+	"crypto/sha1"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	keyFormatVersion       = "1"
+	versionRecheckInterval = 30 * time.Second
+	fileSuffix             = ".conc"
+	tmpInfix               = ".conc.tmp."
+)
+
+// Key returns an identifier of a concordance determined by a corpus,
+// an optional subcorpus and a query. It does not perform any I/O
+// so it can be calculated anywhere (e.g. by the API server for
+// routing purposes). Note that the query must be the exact one
+// passed to Manatee - any normalization could lead to sharing
+// of different concordances.
+func Key(corpusPath, subcPath, query string) string {
+	h := sha1.New()
+	for _, v := range []string{keyFormatVersion, corpusPath, subcPath, query} {
+		h.Write([]byte(v))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// DataDirResolver returns a directory with indexed data of a corpus
+// (the PATH registry value)
+type DataDirResolver func(corpusPath string) (string, error)
+
+type cachedVersion struct {
+	value   string
+	checked time.Time
+}
+
+// Cache provides worker-side operations of the concordance cache.
+// A nil *Cache or a Cache with a disabled configuration is valid
+// and does nothing.
+type Cache struct {
+	conf           *Conf
+	resolveDataDir DataDirResolver
+	mu             sync.Mutex
+	versions       map[string]cachedVersion
+	flockWarned    atomic.Bool
+}
+
+func NewCache(conf *Conf, resolver DataDirResolver) *Cache {
+	return &Cache{
+		conf:           conf,
+		resolveDataDir: resolver,
+		versions:       make(map[string]cachedVersion),
+	}
+}
+
+func (c *Cache) Enabled() bool {
+	return c != nil && c.conf.Enabled()
+}
+
+// Request describes how a single concordance calculation
+// should use the cache.
+type Request struct {
+	// Path is the cache file path; empty means "cache not used"
+	Path         string
+	TmpPath      string
+	AllowLoad    bool
+	MaxStoreSize int64
+	StoreExpiry  time.Time
+	ttl          time.Duration
+}
+
+// corpusVersion returns an identifier of the current state of
+// corpus data so that a recompiled corpus cannot use concordances
+// calculated on its previous version.
+func (c *Cache) corpusVersion(corpusPath string, now time.Time) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if v, ok := c.versions[corpusPath]; ok && now.Sub(v.checked) < versionRecheckInterval {
+		return v.value, nil
+	}
+	regInfo, err := os.Stat(corpusPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to determine corpus version: %w", err)
+	}
+	dataDir, err := c.resolveDataDir(corpusPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to determine corpus version: %w", err)
+	}
+	dirInfo, err := os.Stat(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to determine corpus version: %w", err)
+	}
+	entries, err := os.ReadDir(dataDir)
+	if err != nil {
+		return "", fmt.Errorf("failed to determine corpus version: %w", err)
+	}
+	var maxMtime, totalSize int64
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil {
+			continue // file removed in the meantime
+		}
+		maxMtime = max(maxMtime, info.ModTime().UnixNano())
+		totalSize += info.Size()
+	}
+	h := sha1.New()
+	fmt.Fprintf(
+		h, "%s|%d|%d|%d|%d|%d",
+		dataDir, regInfo.ModTime().UnixNano(), dirInfo.ModTime().UnixNano(),
+		maxMtime, len(entries), totalSize,
+	)
+	ans := hex.EncodeToString(h.Sum(nil))[:12]
+	c.versions[corpusPath] = cachedVersion{value: ans, checked: now}
+	return ans, nil
+}
+
+func subcVersion(subcPath string) (string, error) {
+	if subcPath == "" {
+		return "", nil
+	}
+	info, err := os.Stat(subcPath)
+	if err != nil {
+		return "", fmt.Errorf("failed to determine subcorpus version: %w", err)
+	}
+	return fmt.Sprintf("%d|%d", info.ModTime().UnixNano(), info.Size()), nil
+}
+
+// CorpusDir returns a directory where cached concordances
+// of a corpus are stored.
+func (c *Cache) CorpusDir(corpusPath string) string {
+	return filepath.Join(c.conf.Dir, filepath.Base(corpusPath))
+}
+
+// Prepare creates a cache request for a concordance calculation.
+// A zero TTL means "use an existing file but do not store a new one".
+// In case of an error, the returned Request disables the cache
+// (the calculation can and should continue).
+func (c *Cache) Prepare(corpusPath, subcPath, query string, ttl time.Duration) (Request, error) {
+	if !c.Enabled() {
+		return Request{}, nil
+	}
+	now := time.Now()
+	cVer, err := c.corpusVersion(corpusPath, now)
+	if err != nil {
+		return Request{}, err
+	}
+	sVer, err := subcVersion(subcPath)
+	if err != nil {
+		return Request{}, err
+	}
+	dir := c.CorpusDir(corpusPath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return Request{}, fmt.Errorf("failed to create concordance cache dir: %w", err)
+	}
+	ver := sha1.Sum([]byte(cVer + "|" + sVer))
+	path := filepath.Join(
+		dir,
+		Key(corpusPath, subcPath, query)+"-"+hex.EncodeToString(ver[:])[:12]+fileSuffix,
+	)
+	ans := Request{
+		Path:         path,
+		AllowLoad:    true,
+		MaxStoreSize: -1,
+		ttl:          ttl,
+	}
+	if info, err := os.Stat(path); err == nil && info.ModTime().Before(now) {
+		ans.AllowLoad = false // expired, not removed yet
+	}
+	if ttl > 0 {
+		ans.MaxStoreSize = c.conf.MaxConcSize
+		ans.StoreExpiry = now.Add(ttl)
+		rnd := make([]byte, 6)
+		if _, err := rand.Read(rnd); err != nil {
+			return Request{}, fmt.Errorf("failed to generate tmp file name: %w", err)
+		}
+		ans.TmpPath = fmt.Sprintf("%s.tmp.%d.%s", path, os.Getpid(), hex.EncodeToString(rnd))
+	}
+	return ans, nil
+}
+
+// OnHit should be called once a cached file was used. In case the request
+// specified a TTL, the expiration of the file is extended (if needed).
+func (c *Cache) OnHit(req Request) error {
+	if req.ttl <= 0 || req.Path == "" {
+		return nil
+	}
+	return extendExpiry(req.Path, time.Now().Add(req.ttl))
+}
+
+// extendExpiry sets the file's mtime (= expiration) to `expiry`
+// unless the current expiration is later
+func extendExpiry(path string, expiry time.Time) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("failed to extend cache file expiry: %w", err)
+	}
+	if !info.ModTime().Before(expiry) {
+		return nil
+	}
+	if err := os.Chtimes(path, expiry, expiry); err != nil {
+		return fmt.Errorf("failed to extend cache file expiry: %w", err)
+	}
+	return nil
+}

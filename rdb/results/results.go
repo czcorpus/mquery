@@ -193,6 +193,10 @@ type FreqDistrib struct {
 
 	Freqs FreqDistribItemList `json:"freqs"`
 
+	// ConcCacheStatus describes the concordance file cache usage
+	// (it is exported via an HTTP header, not in the JSON body)
+	ConcCacheStatus string `json:"-"`
+
 	// Fcrit a Manatee-encoded freq. criterion used with
 	// this result. This is mostly useful (as an info for
 	// a client) in case a default criterion is applied.
@@ -275,6 +279,10 @@ type ConcSize struct {
 	// SubcSize is the subcorpus size in case a subcorpus is involved
 	SubcSize int64 `json:"subcSize,omitempty"`
 	Error    error `json:"error,omitempty"`
+
+	// ConcCacheStatus describes the concordance file cache usage
+	// (it is exported via an HTTP header, not in the JSON body)
+	ConcCacheStatus string `json:"-"`
 }
 
 // searchSize returns the size of the searched (sub)corpus
@@ -334,6 +342,10 @@ type Collocations struct {
 	Measure    string
 	SrchRange  [2]int
 	Error      error
+
+	// ConcCacheStatus describes the concordance file cache usage
+	// (it is exported via an HTTP header, not in the JSON body)
+	ConcCacheStatus string `json:"-"`
 }
 
 func (res Collocations) Err() error {
@@ -413,6 +425,10 @@ type Concordance struct {
 	SubcSize int
 	IPM      float64
 	Error    error
+
+	// ConcCacheStatus describes the concordance file cache usage
+	// (it is exported via an HTTP header, not in the JSON body)
+	ConcCacheStatus string `json:"-"`
 }
 
 func (res Concordance) Err() error {

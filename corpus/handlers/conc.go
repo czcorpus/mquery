@@ -65,6 +65,7 @@ type ConcArgsValidator func(args *rdb.ConcordanceArgs) error
 // @Param        q query string true "The translated query"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        lemma query string false "A lemma the query is related to"
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Failure      400 {object} uniresp.ActionError
 // @Router       /conc-examples/{corpusId} [get]
@@ -114,6 +115,7 @@ func (a *Actions) SyntaxConcordance(ctx *gin.Context) {
 // @Param        coll query string false "Optional collocate query (CQL)"
 // @Param        collRange query string false "Specifies where to search the collocate. I.e. this only applies if the `coll` is filled. Format: left,right where negative numbers are on the left side of the KWIC."
 // @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus"
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Success      200 {string} text/markdown
 // @Router       /concordance/{corpusId} [get]
@@ -238,6 +240,7 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 // @Param        showMarkup query int false "if 1, then markup specifying formatting and structure of text will be displayed along with tokens" enums(0,1) default(0)
 // @Param        showTextProps query int false "if 1, then basic text metadata (e.g. author, publication year) will be attached to each line. Value 2 shows all the available attributes." enums(0,1,2) default(0)
 // @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus"
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Success      200 {string} text/markdown
 // @Router       /sentences/{corpusId} [get]
@@ -313,6 +316,10 @@ func (a *Actions) anyConcordance(
 		uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
 		return
 	}
+	var ok bool
+	if args.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
+		return
+	}
 	wait, err := a.radapter.PublishQuery(
 		rdb.Query{
 			Func: "concordance",
@@ -336,6 +343,7 @@ func (a *Actions) anyConcordance(
 	if !ok {
 		return
 	}
+	setConcCacheHeader(ctx, result.ConcCacheStatus)
 	result.Corpname = queryProps.corpus
 	corpus.ApplyTextPropertiesMapping(result, queryProps.corpusConf.TextProperties)
 
@@ -366,6 +374,7 @@ func (a *Actions) anyConcordance(
 // @Param        corpusId path string true "An ID of a corpus to search in"
 // @Param        q query string true "The translated query"
 // @Param        subcorpus query string false "An ID of a subcorpus"
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcSizeResponse
 // @Router       /term-frequency/{corpusId} [get]
 func (a *Actions) TermFrequency(ctx *gin.Context) {
@@ -391,6 +400,10 @@ func (a *Actions) TermFrequency(ctx *gin.Context) {
 		queryProps.corpusConf,
 		queryProps.query,
 	)
+	var ok bool
+	if args.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
+		return
+	}
 
 	wait, err := a.radapter.PublishQuery(
 		rdb.Query{
@@ -415,5 +428,6 @@ func (a *Actions) TermFrequency(ctx *gin.Context) {
 	if !ok {
 		return
 	}
+	setConcCacheHeader(ctx, result.ConcCacheStatus)
 	uniresp.WriteJSONResponse(ctx.Writer, &result)
 }

@@ -47,6 +47,7 @@ const (
 // @Param        attr query string false "a structural attribute the frequencies will be calculated for (e.g. `doc.pubyear`, `text.author`,...)"
 // @Param        maxItems query int false "maximum result size" default(20)
 // @Param        flimit query int false "minimum accepted frequency" default(1)
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.FreqDistribResponse
 // @Router       /text-types/{corpusId} [get]
 func (a *Actions) TextTypes(ctx *gin.Context) {
@@ -93,6 +94,9 @@ func (a *Actions) TextTypes(ctx *gin.Context) {
 	if ctx.Request.URL.Query().Has("subc") {
 		freqArgs.SubcPath = ctx.Request.URL.Query().Get("subc")
 	}
+	if freqArgs.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
+		return
+	}
 
 	wait, err := a.radapter.PublishQuery(
 		rdb.Query{
@@ -117,6 +121,7 @@ func (a *Actions) TextTypes(ctx *gin.Context) {
 	if !ok {
 		return
 	}
+	setConcCacheHeader(ctx, result.ConcCacheStatus)
 	uniresp.WriteJSONResponse(
 		ctx.Writer,
 		&result,
