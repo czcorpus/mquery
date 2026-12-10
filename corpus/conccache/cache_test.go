@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -280,4 +282,60 @@ func TestSweepDiskLimit(t *testing.T) {
 	assert.NoFileExists(t, f2)
 	assert.FileExists(t, f1)
 	assert.FileExists(t, f3)
+}
+
+func TestSweepIfDueConcurrent(t *testing.T) {
+	cache, _, _ := testEnv(t)
+	cache.conf.MaxDiskBytes = 250
+	dir := filepath.Join(cache.conf.Dir, "testcorp")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	now := time.Now()
+	files := make([]string, 6)
+	for i := range files {
+		files[i] = filepath.Join(dir, string(rune('a'+i))+"-v.conc")
+		writeCacheFile(t, files[i], 100, now.Add(time.Duration(i+1)*time.Hour))
+	}
+
+	var numSwept atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, swept, err := cache.SweepIfDue(now)
+			assert.NoError(t, err)
+			if swept {
+				numSwept.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	assert.Equal(t, int32(1), numSwept.Load())
+	// a single sweep evicts exactly the soonest expiring files
+	// needed to get under the limit
+	for i, f := range files {
+		if i < 4 {
+			assert.NoFileExists(t, f)
+
+		} else {
+			assert.FileExists(t, f)
+		}
+	}
+}
+
+func TestSweepIfDueInterval(t *testing.T) {
+	cache, _, _ := testEnv(t)
+	now := time.Now()
+
+	_, swept, err := cache.SweepIfDue(now)
+	require.NoError(t, err)
+	assert.True(t, swept, "first sweep must run")
+
+	_, swept, err = cache.SweepIfDue(now.Add(cache.conf.SweepInterval() / 2))
+	require.NoError(t, err)
+	assert.False(t, swept, "sweep must not run before interval passes")
+
+	_, swept, err = cache.SweepIfDue(now.Add(cache.conf.SweepInterval()))
+	require.NoError(t, err)
+	assert.True(t, swept, "sweep must run after interval passes")
 }

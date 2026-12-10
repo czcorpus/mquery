@@ -36,6 +36,16 @@ import (
 // a leftover of a crashed/killed calculation
 const tmpFileMaxAge = time.Hour
 
+// sweepLockFile is a file in the cache root directory used to make sure
+// that only one of the workers sharing the directory runs the sweep
+// (via flock) and to record when the last sweep happened (via its mtime).
+const sweepLockFile = ".sweep.lock"
+
+// sweepDueRatio allows a sweep slightly before a full interval passes
+// since the last one, so small differences between worker tickers
+// do not postpone sweeping by a whole interval
+const sweepDueRatio = 0.9
+
 type SweepStats struct {
 	RemovedExpired int
 	RemovedTmp     int
@@ -73,7 +83,8 @@ func removeFile(path string) bool {
 
 // Sweep removes expired cache files, leftover temporary files and,
 // if the disk limit is exceeded, files expiring soonest.
-// It is safe to run Sweep concurrently from multiple processes.
+// It is safe (although wasteful) to run Sweep concurrently from multiple
+// processes; see SweepIfDue for coordinated sweeping.
 func (c *Cache) Sweep(now time.Time) (SweepStats, error) {
 	var stats SweepStats
 	if !c.Enabled() {
@@ -137,7 +148,71 @@ func (c *Cache) Sweep(now time.Time) (SweepStats, error) {
 	return stats, nil
 }
 
-// RunSweeper periodically calls Sweep until ctx is cancelled.
+// SweepIfDue runs Sweep unless another process sharing the cache directory
+// is sweeping right now or the last sweep (by any process) happened less
+// than a sweep interval ago. This way, many workers sharing the directory
+// sweep it at most once per interval and never concurrently (concurrent
+// sweeps would also evict more data than needed when over the disk limit).
+// The returned swept flag tells whether the sweep actually ran.
+func (c *Cache) SweepIfDue(now time.Time) (stats SweepStats, swept bool, err error) {
+	if !c.Enabled() {
+		return
+	}
+	lockPath := filepath.Join(c.conf.Dir, sweepLockFile)
+	f, err := os.OpenFile(lockPath, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0644)
+	if err == nil {
+		// new lock file => no sweep recorded yet
+		if err = os.Chtimes(lockPath, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+			f.Close()
+			return
+		}
+
+	} else if errors.Is(err, fs.ErrExist) {
+		f, err = os.OpenFile(lockPath, os.O_RDWR, 0644)
+		if err != nil {
+			return
+		}
+
+	} else {
+		return
+	}
+	defer f.Close() // also releases the lock
+	if err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			err = nil // someone else is sweeping
+			return
+		}
+		// flock not supported by the filesystem (or similar problem) - we still
+		// have to sweep, just without coordination (the mtime check below
+		// still reduces the number of sweeps)
+		if !c.flockWarned.Swap(true) {
+			log.Warn().Err(err).Str("path", lockPath).
+				Msg("cannot lock concordance cache sweep file, sweeping without coordination")
+		}
+		err = nil
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return
+	}
+	minGap := time.Duration(float64(c.conf.SweepInterval()) * sweepDueRatio)
+	if now.Sub(info.ModTime()) < minGap {
+		return
+	}
+	stats, err = c.Sweep(now)
+	if err != nil {
+		return
+	}
+	swept = true
+	// record the time of the sweep while still holding the lock
+	if err = os.Chtimes(lockPath, now, now); err != nil {
+		log.Warn().Err(err).Msg("failed to record concordance cache sweep time")
+		err = nil
+	}
+	return
+}
+
+// RunSweeper periodically calls SweepIfDue until ctx is cancelled.
 func (c *Cache) RunSweeper(ctx context.Context) {
 	if !c.Enabled() {
 		return
@@ -149,12 +224,12 @@ func (c *Cache) RunSweeper(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case t := <-ticker.C:
-			stats, err := c.Sweep(t)
+			stats, swept, err := c.SweepIfDue(t)
 			if err != nil {
 				log.Error().Err(err).Msg("concordance cache sweep failed")
 				continue
 			}
-			if stats.RemovedExpired+stats.RemovedTmp+stats.RemovedOverCap > 0 {
+			if swept && stats.RemovedExpired+stats.RemovedTmp+stats.RemovedOverCap > 0 {
 				log.Info().
 					Int("removedExpired", stats.RemovedExpired).
 					Int("removedTmp", stats.RemovedTmp).

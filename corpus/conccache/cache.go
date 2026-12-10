@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -68,6 +69,7 @@ type Cache struct {
 	resolveDataDir DataDirResolver
 	mu             sync.Mutex
 	versions       map[string]cachedVersion
+	flockWarned    atomic.Bool
 }
 
 func NewCache(conf *Conf, resolver DataDirResolver) *Cache {

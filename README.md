@@ -183,6 +183,13 @@ should be set with the available disk space in mind. Concordances involving alig
 cached. If workers run on multiple machines, the cache directory must be shared by all of them,
 otherwise a cached concordance is only found by workers on the machine that stored it.
 
+Expired files are removed by a periodic sweep (`sweepIntervalSecs`). Workers sharing a cache
+directory coordinate via `flock()` on a `.sweep.lock` file in that directory, so only one of
+them sweeps per interval. Placing the cache directory on a filesystem where `flock()` is
+unavailable or unreliable (e.g. older NFS setups or some FUSE-based filesystems) is not
+recommended. The cache stays correct there, but workers may sweep concurrently and evict
+more data than needed when the disk limit is exceeded. A local filesystem is the best choice.
+
 ## MCP Support
 
 MQuery ships a separate `mqmcp` binary (`cmd/mqmcp`) exposing corpus querying as [MCP](https://modelcontextprotocol.io/) tools, so LLM agents can call the MQuery API directly. It acts as a thin client that translates MCP tool calls into HTTP requests against a running MQuery API instance.
