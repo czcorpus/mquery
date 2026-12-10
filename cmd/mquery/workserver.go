@@ -20,6 +20,7 @@ package main
 import (
 	"context"
 	"github.com/czcorpus/mquery/cnf"
+	"github.com/czcorpus/mquery/corpus/conccache"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/worker"
 	"os"
@@ -68,7 +69,8 @@ func runWorker(conf *cnf.Conf) {
 	}
 
 	ch := radapter.Subscribe()
-	wrk := worker.NewWorker(workerID, radapter, ch)
+	concCache := conccache.NewCache(conf.CorporaSetup.ConcCache, worker.ResolveCorpusDataDir)
+	wrk := worker.NewWorker(workerID, radapter, ch, concCache)
 
 	services := []service{wrk}
 	for _, m := range services {

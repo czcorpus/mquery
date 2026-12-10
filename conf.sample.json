@@ -14,6 +14,13 @@
         "splitCorporaDir": "/path/to/split/corpora/dir",
         "multiprocChunkSize": 50000000,
         "mktokencovPath": "/path/to/mktokencov/binary",
+        "concCache": {
+            "dir": "/path/to/conc/cache/dir",
+            "maxTTLSecs": 3600,
+            "maxConcSize": 50000000,
+            "maxDiskBytes": 50000000000,
+            "sweepIntervalSecs": 60
+        },
         "resources": [
             {
                 "id": "syn2020",

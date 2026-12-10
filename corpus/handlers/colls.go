@@ -140,6 +140,7 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 // @Param        minCollFreq query int false " the minimum frequency that a collocate must have in the searched range." default(3)
 // @Param        maxItems query int false "maximum number of result items" default(20)
 // @Param        minItems query int false "minimum number of items for not empty response" default(0)
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.CollocationsResponse
 // @Router       /collocations/{corpusId} [get]
 func (a *Actions) Collocations(ctx *gin.Context) {
@@ -155,6 +156,11 @@ func (a *Actions) Collocations(ctx *gin.Context) {
 		srchAttr = CollDefaultAttr
 	}
 
+	ccTTL, ok := a.concCacheTTL(ctx)
+	if !ok {
+		return
+	}
+
 	wait, err := a.radapter.PublishQuery(
 		rdb.Query{
 			Func: "collocations",
@@ -167,10 +173,11 @@ func (a *Actions) Collocations(ctx *gin.Context) {
 				// Note: see the range below and note that the left context
 				// is published differently (as a positive number) in contrast
 				// with the "internals" where a negative number is required
-				SrchRange:   [2]int{-collArgs.srchLeft, collArgs.srchRight},
-				MinFreq:     int64(collArgs.minCollFreq),
-				MinCorpFreq: int64(collArgs.minCorpFreq),
-				MaxItems:    collArgs.maxItems,
+				SrchRange:    [2]int{-collArgs.srchLeft, collArgs.srchRight},
+				MinFreq:      int64(collArgs.minCollFreq),
+				MinCorpFreq:  int64(collArgs.minCorpFreq),
+				MaxItems:     collArgs.maxItems,
+				ConcCacheTTL: ccTTL,
 			},
 		},
 		GetCTXStoredTimeout(ctx),
@@ -191,6 +198,7 @@ func (a *Actions) Collocations(ctx *gin.Context) {
 	if !ok {
 		return
 	}
+	setConcCacheHeader(ctx, result.ConcCacheStatus)
 	if len(result.Colls) < collArgs.minItems {
 		return
 	}

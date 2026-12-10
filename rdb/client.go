@@ -70,6 +70,10 @@ type FreqDistribArgs struct {
 	IsTextTypes bool
 	FreqLimit   int
 	MaxItems    int
+	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
+	// the concordance file cache for the specified time. Existing cached
+	// concordances are used regardless of this value.
+	ConcCacheTTL time.Duration
 }
 
 // --------------
@@ -101,6 +105,10 @@ type CollocationsArgs struct {
 	// MinCorpFreq is the minimum frequency of the collocate in corpus
 	MinCorpFreq int64
 	MaxItems    int
+	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
+	// the concordance file cache for the specified time. Existing cached
+	// concordances are used regardless of this value.
+	ConcCacheTTL time.Duration
 }
 
 // --------------
@@ -126,6 +134,11 @@ type ConcordanceArgs struct {
 	MaxContext        int
 	ViewContextStruct string
 	ParentIdxAttr     string
+
+	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
+	// the concordance file cache for the specified time. Existing cached
+	// concordances are used regardless of this value.
+	ConcCacheTTL time.Duration
 }
 
 // AsDescription provides a human-readable representation

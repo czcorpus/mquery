@@ -39,6 +39,7 @@ import (
 
 	"github.com/czcorpus/mquery/cmd/mquery/docs"
 	"github.com/czcorpus/mquery/cnf"
+	"github.com/czcorpus/mquery/corpus/conccache"
 	"github.com/czcorpus/mquery/corpus/handlers"
 	"github.com/czcorpus/mquery/general"
 	"github.com/czcorpus/mquery/merror"
@@ -140,8 +141,10 @@ func CORSMiddleware(conf *cnf.Conf) gin.HandlerFunc {
 				ctx.Writer.Header().Set("Access-Control-Allow-Credentials", "true")
 				ctx.Writer.Header().Set(
 					"Access-Control-Allow-Headers",
-					"Content-Type, Content-Length, Accept-Encoding, Authorization, Accept, Origin, Cache-Control, X-Requested-With",
+					"Content-Type, Content-Length, Accept-Encoding, Authorization, Accept, Origin, Cache-Control, X-Requested-With, "+
+						conccache.HeaderName,
 				)
+				ctx.Writer.Header().Set("Access-Control-Expose-Headers", conccache.HeaderName)
 				ctx.Writer.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS, GET, PUT, DELETE")
 			}
 

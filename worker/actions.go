@@ -72,8 +72,11 @@ func (w *Worker) freqDistrib(args rdb.FreqDistribArgs) results.FreqDistrib {
 			Msg: "maxItems must be a positive number"}
 		return ans
 	}
+	ccUsage, ccArgs := w.prepareConcCache(
+		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
 	freqs, err := mango.CalcFreqDist(
-		args.CorpusPath, args.SubcPath, args.Query, args.Crit, args.FreqLimit)
+		args.CorpusPath, args.SubcPath, args.Query, args.Crit, args.FreqLimit, ccArgs)
+	ans.ConcCacheStatus = w.finishConcCache(ccUsage, freqs.ConcCache)
 	if err != nil {
 		ans.Error = err
 		return ans
@@ -117,6 +120,8 @@ func (w *Worker) collocations(args rdb.CollocationsArgs) results.Collocations {
 		ans.Error = err
 		return ans
 	}
+	ccUsage, ccArgs := w.prepareConcCache(
+		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
 	colls, err := mango.GetCollcations(
 		args.CorpusPath,
 		args.SubcPath,
@@ -127,7 +132,9 @@ func (w *Worker) collocations(args rdb.CollocationsArgs) results.Collocations {
 		args.MinFreq,
 		args.MinCorpFreq,
 		args.MaxItems,
+		ccArgs,
 	)
+	ans.ConcCacheStatus = w.finishConcCache(ccUsage, colls.ConcCache)
 	if err != nil {
 		ans.Error = err
 		return ans
@@ -151,7 +158,10 @@ func (w *Worker) collocations(args rdb.CollocationsArgs) results.Collocations {
 
 func (w *Worker) concSize(args rdb.ConcordanceArgs) results.ConcSize {
 	var ans results.ConcSize
-	concSizeInfo, err := mango.GetConcSize(args.CorpusPath, args.SubcPath, args.Query)
+	ccUsage, ccArgs := w.prepareConcCache(
+		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
+	concSizeInfo, err := mango.GetConcSize(args.CorpusPath, args.SubcPath, args.Query, ccArgs)
+	ans.ConcCacheStatus = w.finishConcCache(ccUsage, concSizeInfo.ConcCache)
 	if err != nil {
 		ans.Error = err
 		return ans
@@ -175,6 +185,8 @@ func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
 	}
 	var concEx mango.GoConcordance
 	var err error
+	ccUsage, ccArgs := w.prepareConcCache(
+		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
 
 	if args.CollQuery != "" {
 		concEx, err = mango.GetConcordanceWithCollPhrase(
@@ -193,6 +205,7 @@ func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
 			args.Shuffle,
 			args.ShuffleSeed(),
 			args.ViewContextStruct,
+			ccArgs,
 		)
 
 	} else {
@@ -209,8 +222,10 @@ func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
 			args.Shuffle,
 			args.ShuffleSeed(),
 			args.ViewContextStruct,
+			ccArgs,
 		)
 	}
+	ans.ConcCacheStatus = w.finishConcCache(ccUsage, concEx.ConcCache)
 	if err == mango.ErrRowsRangeOutOfConc {
 		ans.Error = merror.InputError{Msg: "invalid rows range"}
 

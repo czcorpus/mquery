@@ -69,6 +69,7 @@ type Freqs struct {
 	ConcSize   int64
 	CorpusSize int64
 	SubcSize   int64
+	ConcCache  ConcCacheInfo
 }
 
 // ---
@@ -81,6 +82,7 @@ type GoConcordance struct {
 	// SearchSize is the size of the searched subcorpus
 	// (or the corpus size if no subcorpus is involved)
 	SearchSize int
+	ConcCache  ConcCacheInfo
 }
 
 // --------------------------
@@ -96,6 +98,7 @@ type GoConcSize struct {
 	// SearchSize is the size of the searched subcorpus
 	// (or the corpus size if no subcorpus is involved)
 	SearchSize int64
+	ConcCache  ConcCacheInfo
 }
 
 type GoCollItem struct {
@@ -109,6 +112,7 @@ type GoColls struct {
 	ConcSize   int64
 	CorpusSize int64
 	SubcSize   int64
+	ConcCache  ConcCacheInfo
 }
 
 func GetCorpusSize(corpusPath string) (int64, error) {
@@ -123,11 +127,13 @@ func GetCorpusSize(corpusPath string) (int64, error) {
 	return int64(ans.value), nil
 }
 
-func GetConcSize(corpusPath, subcPath, query string) (GoConcSize, error) {
+func GetConcSize(corpusPath, subcPath, query string, cache ConcCacheArgs) (GoConcSize, error) {
 	var cs cStrings
 	defer cs.free()
-	ans := C.concordance_size(cs.new(corpusPath), cs.new(subcPath), cs.new(query))
+	ans := C.concordance_size(
+		cs.new(corpusPath), cs.new(subcPath), cs.new(query), cache.toC(&cs))
 	var ret GoConcSize
+	ret.ConcCache = importConcCacheInfo(ans.concCache)
 	if ans.err != nil {
 		err := errors.New(C.GoString(ans.err))
 		defer C.free(unsafe.Pointer(ans.err))
@@ -162,6 +168,7 @@ func GetConcordance(
 	shuffle bool,
 	shuffleSeed uint64,
 	viewContextStruct string,
+	cache ConcCacheArgs,
 ) (GoConcordance, error) {
 	if fromLine < 0 {
 		panic("GetConcordance - invalid fromLine value")
@@ -197,8 +204,10 @@ func GetConcordance(
 		C.longlong(maxContext),
 		shuffleInt,
 		C.ulonglong(shuffleSeed),
-		cs.new(viewContextStruct))
+		cs.new(viewContextStruct),
+		cache.toC(&cs))
 	var ret GoConcordance
+	ret.ConcCache = importConcCacheInfo(ans.concCache)
 	ret.Lines = make([]string, 0, maxItems)
 	ret.ConcSize = int(ans.concSize)
 	ret.CorpusSize = int(ans.corpusSize)
@@ -256,6 +265,7 @@ func GetConcordanceWithCollPhrase(
 	shuffle bool,
 	shuffleSeed uint64,
 	viewContextStruct string,
+	cache ConcCacheArgs,
 ) (GoConcordance, error) {
 	if fromLine < 0 {
 		panic("GetConcordanceWithCollPhrase - invalid fromLine value")
@@ -293,8 +303,10 @@ func GetConcordanceWithCollPhrase(
 		C.longlong(maxContext),
 		shuffleInt,
 		C.ulonglong(shuffleSeed),
-		cs.new(viewContextStruct))
+		cs.new(viewContextStruct),
+		cache.toC(&cs))
 	var ret GoConcordance
+	ret.ConcCache = importConcCacheInfo(ans.concCache)
 	ret.Lines = make([]string, 0, maxItems)
 	ret.ConcSize = int(ans.concSize)
 	ret.CorpusSize = int(ans.corpusSize)
@@ -342,11 +354,14 @@ func GetConcordanceWithCollPhrase(
 	return ret, nil
 }
 
-func CalcFreqDist(corpusID, subcID, query, fcrit string, flimit int) (*Freqs, error) {
+func CalcFreqDist(corpusID, subcID, query, fcrit string, flimit int, cache ConcCacheArgs) (*Freqs, error) {
 	var ret Freqs
 	var cs cStrings
 	defer cs.free()
-	ans := C.freq_dist(cs.new(corpusID), cs.new(subcID), cs.new(query), cs.new(fcrit), C.longlong(flimit))
+	ans := C.freq_dist(
+		cs.new(corpusID), cs.new(subcID), cs.new(query), cs.new(fcrit), C.longlong(flimit),
+		cache.toC(&cs))
+	ret.ConcCache = importConcCacheInfo(ans.concCache)
 	defer func() { // the 'new' was called before any possible error so we have to do this
 		C.delete_int_vector(ans.freqs)
 		C.delete_int_vector(ans.norms)
@@ -484,17 +499,19 @@ func GetCollcations(
 	minFreq int64,
 	minCorpFreq int64,
 	maxItems int,
+	cache ConcCacheArgs,
 ) (GoColls, error) {
 	var cs cStrings
 	defer cs.free()
 	colls := C.collocations(
 		cs.new(corpusID), cs.new(subcID), cs.new(query), cs.new(attrName),
 		C.char(measure), C.char(measure), C.longlong(minCorpFreq), C.longlong(minFreq),
-		C.int(srchRange[0]), C.int(srchRange[1]), C.int(maxItems))
+		C.int(srchRange[0]), C.int(srchRange[1]), C.int(maxItems), cache.toC(&cs))
+	cacheInfo := importConcCacheInfo(colls.concCache)
 	if colls.err != nil {
 		err := errors.New(C.GoString(colls.err))
 		defer C.free(unsafe.Pointer(colls.err))
-		return GoColls{}, err
+		return GoColls{ConcCache: cacheInfo}, err
 	}
 	defer C.coll_examples_free(colls.items, C.int(colls.resultSize))
 	items := make([]*GoCollItem, colls.resultSize)
@@ -511,6 +528,7 @@ func GetCollcations(
 		ConcSize:   int64(colls.concSize),
 		CorpusSize: int64(colls.corpusSize),
 		SubcSize:   int64(colls.searchSize),
+		ConcCache:  cacheInfo,
 	}, nil
 }
 
