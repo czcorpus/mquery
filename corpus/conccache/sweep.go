@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -213,11 +214,20 @@ func (c *Cache) SweepIfDue(now time.Time) (stats SweepStats, swept bool, err err
 }
 
 // RunSweeper periodically calls SweepIfDue until ctx is cancelled.
+// The first tick is delayed by a random offset within the sweep interval
+// so workers started at the same time (e.g. after a deployment) do not
+// all try to sweep at the same moment.
 func (c *Cache) RunSweeper(ctx context.Context) {
 	if !c.Enabled() {
 		return
 	}
-	ticker := time.NewTicker(c.conf.SweepInterval())
+	interval := c.conf.SweepInterval()
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(rand.N(interval)):
+	}
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
