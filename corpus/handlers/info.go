@@ -106,11 +106,12 @@ func getTranslation(data map[string]string, lang string) string {
 // @Success      200 {object} corpusInfoResponse
 // @Router       /info/{corpusId} [get]
 func (a *Actions) CorpusInfo(ctx *gin.Context) {
-	lang := ctx.DefaultQuery("lang", a.locales.DefaultLocale())
-	if !a.locales.SupportsLocale(lang) {
+	reqLang := ctx.DefaultQuery("lang", a.locales.DefaultLocale())
+	lang, ok := a.locales.ResolveLocale(reqLang)
+	if !ok {
 		uniresp.RespondWithErrorJSON(
 			ctx,
-			fmt.Errorf("unsupported locale `%s`", lang),
+			fmt.Errorf("unsupported locale `%s`", reqLang),
 			http.StatusUnprocessableEntity,
 		)
 		return
@@ -167,11 +168,12 @@ func (a *Actions) CorpusInfo(ctx *gin.Context) {
 // @Success      200 {object} corplistResponse
 // @Router       /corplist [get]
 func (a *Actions) Corplist(ctx *gin.Context) {
-	lang := ctx.DefaultQuery("lang", a.locales.DefaultLocale())
-	if !a.locales.SupportsLocale(lang) {
+	reqLang := ctx.DefaultQuery("lang", a.locales.DefaultLocale())
+	lang, ok := a.locales.ResolveLocale(reqLang)
+	if !ok {
 		uniresp.RespondWithErrorJSON(
 			ctx,
-			fmt.Errorf("unsupported locale `%s`", lang),
+			fmt.Errorf("unsupported locale `%s`", reqLang),
 			http.StatusUnprocessableEntity,
 		)
 		return

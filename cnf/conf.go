@@ -52,23 +52,31 @@ type LocaleConf struct {
 
 type LocalesConf []LocaleConf
 
-func (conf LocalesConf) SupportsLocale(name string) bool {
-	var elms []string
-	if strings.Contains(name, "-") {
-		elms = strings.Split(name, "-")
-
-	} else if strings.Contains(name, "_") {
-		elms = strings.Split(name, "_")
-
-	} else {
-		elms = []string{name}
+// LocaleBaseName returns the language part of a locale code
+// (e.g. "cs" for "cs-CZ" or "cs_CZ").
+func LocaleBaseName(name string) string {
+	if i := strings.IndexAny(name, "-_"); i >= 0 {
+		return name[:i]
 	}
+	return name
+}
+
+func (conf LocalesConf) SupportsLocale(name string) bool {
+	_, ok := conf.ResolveLocale(name)
+	return ok
+}
+
+// ResolveLocale normalizes a locale code (e.g. "cs-CZ") to the name
+// of a configured locale (e.g. "cs"). The second value is false
+// if no such locale is configured.
+func (conf LocalesConf) ResolveLocale(name string) (string, bool) {
+	base := LocaleBaseName(name)
 	for _, locConf := range conf {
-		if locConf.Name == elms[0] {
-			return true
+		if locConf.Name == base {
+			return base, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func (conf LocalesConf) DefaultLocale() string {
