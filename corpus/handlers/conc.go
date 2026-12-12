@@ -39,12 +39,13 @@ const (
 	termFreqContext                    = 5
 	concFormatJSON          concFormat = "json"
 	concFormatMarkdown      concFormat = "markdown"
+	concFormatKWICLines     concFormat = "kwiclines"
 )
 
 type concFormat string
 
 func (cf concFormat) Validate() error {
-	if cf == concFormatJSON || cf == concFormatMarkdown {
+	if cf == concFormatJSON || cf == concFormatMarkdown || cf == concFormatKWICLines {
 		return nil
 	}
 	return fmt.Errorf("unknown concordance format type: %s", cf)
@@ -111,6 +112,7 @@ type concordanceReq struct {
 	NoShuffle     flagArg    `form:"noShuffle" json:"noShuffle"`
 	ShowMarkup    flagArg    `form:"showMarkup" json:"showMarkup"`
 	ShowTextProps int        `form:"showTextProps" json:"showTextProps"`
+	kwicViewArgs
 } // @name ConcordanceRequest
 
 // viewArgs contains values derived from common arguments
@@ -175,9 +177,15 @@ func parseCollRange(rng string) (int, int, error) {
 // @Param        q query string false "The translated query (required unless `ops` is used)"
 // @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`)"
 // @Param        subcorpus query string false "An ID of a subcorpus"
-// @Param        format query string false "For a concordance formatted in Markdown, `markdown` value can be passed" Enums(json,markdown) default(json)
+// @Param        format query string false "For a concordance formatted in Markdown, `markdown` value can be passed. The `kwiclines` value returns lines in Manatee's KWICLines form (alternating strings and their classes; see KWICLinesResponse) configured by leftCtx, rightCtx, attrs, ctxAttrs, structs and refs." Enums(json,markdown,kwiclines) default(json)
 // @Param        showMarkup query int false "if 1, then markup specifying formatting and structure of text will be displayed along with tokens" enums(0,1) default(0)
 // @Param        showTextProps query int false "if 1, then basic text metadata (e.g. author, publication year) will be attached to each line. Value 2 shows all the available attributes" enums(0,1,2) default(0)
+// @Param        leftCtx query string false "(kwiclines only) Left context in Manatee format (e.g. `-10`, `-1:s`); derived from contextWidth by default"
+// @Param        rightCtx query string false "(kwiclines only) Right context in Manatee format (e.g. `10`, `1:s`); derived from contextWidth by default"
+// @Param        attrs query string false "(kwiclines only) Comma-separated attributes of KWIC tokens" default(word)
+// @Param        ctxAttrs query string false "(kwiclines only) Comma-separated attributes of context tokens (default: the same as attrs)"
+// @Param        structs query string false "(kwiclines only) Comma-separated structures and structural attributes to show (e.g. `p,g,doc.id`)"
+// @Param        refs query string false "(kwiclines only) Comma-separated references attached to lines (e.g. `#,doc.id,=doc.title`)"
 // @Param        contextWidth query int false "Defines number of tokens around KWIC. For a value K, the left context is floor(K / 2) and for the right context, it is ceil(K / 2)." minimum(0) maximum(50) default(10)
 // @Param        contextStruct query string false "By default, tokens are used for specifying context window. Setting this value will change the units to structs (typically a sentence) "
 // @Param        rowsOffset query int false "Take results starting from this row number (first row = 0)"
@@ -188,6 +196,7 @@ func parseCollRange(rng string) (int, int, error) {
 // @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Success      200 {string} text/markdown
+// @Success      200 {object} results.KWICLinesResponse
 // @Router       /concordance/{corpusId} [get]
 func (a *Actions) Concordance(ctx *gin.Context) {
 	args := concordanceReq{
@@ -207,6 +216,10 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 			fmt.Errorf("invalid contextWidth - must be between 0 and %d", ConcordanceMaxWidth),
 			http.StatusBadRequest,
 		)
+		return
+	}
+	if err := validateKWICLinesCombination(&args); err != nil {
+		uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
 		return
 	}
 
@@ -248,7 +261,15 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 				ViewContextStruct: contextStruct,
 			}
 		},
-		func(args *rdb.ConcordanceArgs) error { return nil },
+		func(cArgs *rdb.ConcordanceArgs) error {
+			if args.Format != concFormatKWICLines {
+				return nil
+			}
+			var err error
+			cArgs.KWICView, err = args.kwicViewArgs.toArgs(
+				a.conf.GetCorp(ctx.Param("corpusId")), args.ContextWidth)
+			return err
+		},
 	)
 }
 
@@ -288,6 +309,11 @@ func (a *Actions) Sentences(ctx *gin.Context) {
 	}
 	if err := validateViewArgs(args.Format, args.RowsOffset, args.ShowTextProps); err != nil {
 		uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
+		return
+	}
+	if args.Format == concFormatKWICLines {
+		uniresp.RespondWithErrorJSON(
+			ctx, fmt.Errorf("format kwiclines is supported only by /concordance"), http.StatusBadRequest)
 		return
 	}
 	a.anyConcordance(
@@ -372,6 +398,8 @@ func (a *Actions) anyConcordance(
 	switch format {
 	case concFormatJSON:
 		uniresp.WriteJSONResponse(ctx.Writer, &result)
+	case concFormatKWICLines:
+		uniresp.WriteJSONResponse(ctx.Writer, result.AsKWICLinesResponse())
 	case concFormatMarkdown:
 		md := transform.ConcToMarkdown(
 			&result,

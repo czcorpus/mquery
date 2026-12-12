@@ -110,10 +110,10 @@ func TestValidateErrors(t *testing.T) {
 
 func TestValidCtxPos(t *testing.T) {
 	for _, v := range []string{"0", "-5", "5", "-3<0", "1>0", "-1:s", "1:doc", "-1:s<0", "2>", "0<1"} {
-		assert.True(t, validCtxPos(v), v)
+		assert.True(t, ValidCtxPos(v), v)
 	}
 	for _, v := range []string{"", "x", "-", "1<0<0", "a,foo", "5#", "1:s:p", "1:s2", " 1"} {
-		assert.False(t, validCtxPos(v), v)
+		assert.False(t, ValidCtxPos(v), v)
 	}
 	assert.True(t, validSortCtx("-3<0~-1<0"))
 	assert.False(t, validSortCtx("-3<0~"))

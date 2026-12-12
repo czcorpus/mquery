@@ -69,16 +69,18 @@ var (
 	identRegexp  = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
-func validCtxPos(s string) bool {
+// ValidCtxPos tests whether s is a supported Manatee context position
+// (e.g. `-5`, `1>0`, `-1:s`)
+func ValidCtxPos(s string) bool {
 	return ctxPosRegexp.MatchString(s)
 }
 
 func validSortCtx(s string) bool {
 	beg, end, isRange := strings.Cut(s, "~")
 	if isRange {
-		return validCtxPos(beg) && validCtxPos(end)
+		return ValidCtxPos(beg) && ValidCtxPos(end)
 	}
-	return validCtxPos(s)
+	return ValidCtxPos(s)
 }
 
 // ValidationContext provides limits and corpus properties
@@ -204,10 +206,10 @@ func validateOp(idx int, op Op, vc ValidationContext) error {
 		if op.Positive == nil {
 			return newOpError(idx, ErrCodeInvalidOp, "missing filter type (positive)")
 		}
-		if !validCtxPos(op.From) {
+		if !ValidCtxPos(op.From) {
 			return newOpError(idx, ErrCodeInvalidOp, "invalid context position (from): %q", op.From)
 		}
-		if !validCtxPos(op.To) {
+		if !ValidCtxPos(op.To) {
 			return newOpError(idx, ErrCodeInvalidOp, "invalid context position (to): %q", op.To)
 		}
 	case OpSort:

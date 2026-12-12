@@ -228,6 +228,41 @@ typedef struct KWICRowsRetval {
     int errOpKind;
 } KWICRowsRetval;
 
+/**
+ * KWICLineItem is a concordance line in Manatee's KWICLines form.
+ * The left, kwic and right vectors (vector<string>, use str_vector_*
+ * functions) contain alternating strings and their classes
+ * (e.g. "word", "{}", "<p>", "{strc}"), refs contains values of
+ * the requested references.
+ */
+typedef struct KWICLineItem {
+    PosInt pos;
+    PosInt kwiclen;
+    PosInt ctxbeg;
+    PosInt ctxend;
+    int linegroup;
+    MVector left;
+    MVector kwic;
+    MVector right;
+    MVector refs;
+} KWICLineItem;
+
+typedef struct KWICLinesRetval {
+    KWICLineItem * lines;
+    PosInt size;
+    PosInt concSize;
+    PosInt corpusSize;
+    // searchSize is the size of the searched subcorpus
+    // (or the corpus size if no subcorpus is involved)
+    PosInt searchSize;
+    const char * err;
+    // errorCode: 1 = line range out of the concordance size
+    int errorCode;
+    int errOp;
+    int errOpKind;
+    ConcCacheInfo concCache;
+} KWICLinesRetval;
+
 typedef struct CorpRegionRetval {
     const char* err;
     const char* text;
@@ -370,6 +405,45 @@ KWICRowsRetval conc_examples_with_coll_phrase(
     unsigned long long shuffleSeed,
     const char* viewContextStruct,
     ConcCacheArgs cc);
+
+/**
+ * @brief Return concordance lines [fromLine, fromLine + limit) in Manatee's KWICLines
+ * form - i.e. the same data KonText renders its concordance view from.
+ * The KWICLines object is created with Manatee's default `maxctx` and `ignore_nondef`
+ * values (the same as KonText does).
+ *
+ * @param spec concordance definition (a chain of operations)
+ * @param collQuery an optional collocate query (empty string = no filter) applied
+ *   as a positive filter after the chain
+ * @param collLctx left range of the collocate filter
+ * @param collRctx right range of the collocate filter
+ * @param leftCtx left context in Manatee format (e.g. "-10", "-1:s")
+ * @param rightCtx right context in Manatee format (e.g. "10", "1:s")
+ * @param attrs comma-separated attributes of KWIC tokens
+ * @param ctxAttrs comma-separated attributes of context tokens
+ * @param structs comma-separated structures (and structural attributes) to show
+ * @param refs comma-separated references (e.g. "#,doc.id,=doc.title")
+ */
+KWICLinesRetval conc_kwiclines(
+    const char* corpusPath,
+    const char* subcPath,
+    ConcSpec spec,
+    const char* collQuery,
+    const char* collLctx,
+    const char* collRctx,
+    const char* leftCtx,
+    const char* rightCtx,
+    const char* attrs,
+    const char* ctxAttrs,
+    const char* structs,
+    const char* refs,
+    PosInt fromLine,
+    PosInt limit,
+    int shuffle,
+    unsigned long long shuffleSeed,
+    ConcCacheArgs cc);
+
+void kwiclines_free(KWICLineItem* lines, int numItems);
 
 CorpRegionRetval get_corp_region(
     const char* corpusPath,

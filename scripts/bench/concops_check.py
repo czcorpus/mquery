@@ -5,7 +5,8 @@ End-to-end check of concordances defined by a chain of operations (`ops`).
 It checks invariants of the operations (e.g. positive + negative filter = all lines),
 equality of GET and POST variants, determinism of `sample` and `shuffle`, results of
 freqs/colls/term-frequency on a chain, error reporting (`opIndex`, `code`) and the
-concordance cache incl. loading of a cached prefix of a chain.
+concordance cache incl. loading of a cached prefix of a chain. It also checks
+`format=kwiclines` (lines in Manatee's KWICLines form) against the default format.
 
 The checks are written for the `susanne` corpus (lemma, tag, doc.file). For the cache
 checks, `corpora.concCache` must be enabled.
@@ -15,6 +16,7 @@ Usage:
     python3 concops_check.py http://127.0.0.1:8082 susanne
 """
 import json
+import random
 import sys
 import urllib.parse
 import urllib.request
@@ -141,13 +143,66 @@ _, c1, h1 = call('concordance', body={'ops': chain, 'maxRows': 1000}, headers=H)
 _, c2, h2 = call('concordance', body={'ops': chain, 'maxRows': 1000}, headers=H)
 check('cache stored then hit', h1 in ('stored', 'hit') and h2 == 'hit', (h1, h2))
 check('cache hit = uncached', kwic_lines(c2) == kwic_lines(srt))
-longer = chain + [{'op': 'firstInStruct', 'struct': 'doc'}]
+# a random no-op sample (size > concordance size) makes the chain unique per run,
+# so it cannot be cached by a previous run
+longer = chain + [{'op': 'sample', 'size': random.randint(10**6, 10**9)}]
 _, c3, h3 = call('concordance', body={'ops': longer, 'maxRows': 1000}, headers=H)
 _, c3n, _ = call('concordance', body={'ops': longer, 'maxRows': 1000})
 check('prefix hit reported', h3 is not None and 'prefix-hit=3' in h3, h3)
+check('no-op sample keeps lines', kwic_lines(c3) == kwic_lines(srt))
 check('prefix hit = full computation', kwic_lines(c3) == kwic_lines(c3n))
 _, f3, hf = call('freqs', body={'ops': chain, 'attr': 'word'}, headers=H)
 check('freqs hit on chain cache', hf == 'hit' and f3['concSize'] == pos['concSize'], hf)
+
+# --- format=kwiclines (Manatee's KWICLines form)
+def kl_strings(parts):
+    return ' '.join(parts[0::2]).split()
+
+
+KL = {'format': 'kwiclines', 'leftCtx': '-5', 'rightCtx': '5', 'attrs': 'word', 'refs': '#,doc.file'}
+st, kl, _ = call('concordance', body=dict(KL, ops=[Q, ADJ_LEFT], maxRows=1000))
+check('kwiclines status', st == 200, kl.get('error'))
+check('kwiclines size = json size', kl['concSize'] == pos['concSize'] and len(kl['lines']) == len(pos['lines']))
+check('kwiclines positions = json refs',
+      [f"#{l['pos']}" for l in kl['lines']] == [l['ref'] for l in pos['lines']])
+_, kln, _ = call('concordance', body=dict(KL, ops=[Q], maxRows=1, refs=''))
+check('kwiclines empty refs = []', kln['lines'][0]['refs'] == [], kln['lines'][0]['refs'])
+check('kwiclines refs', all(l['refs'][0] == f"#{l['pos']}" and l['refs'][1].startswith('doc.file=')
+                            for l in kl['lines']))
+check('kwiclines classes alternate', all(p.startswith('{') for l in kl['lines'] for p in l['kwic'][1::2]))
+_, js, _ = call('concordance', body={'ops': [Q, ADJ_LEFT], 'maxRows': 1000, 'contextWidth': 10})
+same_words = True
+for a, b in zip(kl['lines'], js['lines']):
+    js_words = [t['word'] for t in b['text'] if isinstance(t, dict) and 'word' in t]
+    if kl_strings(a['left']) + kl_strings(a['kwic']) + kl_strings(a['right']) != js_words:
+        same_words = False
+        break
+check('kwiclines words = json words', same_words)
+_, kla, _ = call('concordance', body=dict(KL, ops=[Q], maxRows=3, attrs='word,tag'))
+check('kwiclines kwic attrs', all('attr' in l['kwic'][1::2] for l in kla['lines']), kla['lines'][0]['kwic'])
+_, kls, _ = call('concordance', body=dict(KL, ops=[Q], maxRows=50, structs='p', leftCtx='-1:p', rightCtx='1:p'))
+check('kwiclines struct context and markup',
+      any('strc' in l['left'][1::2] + l['right'][1::2] for l in kls['lines']) and
+      all(l['ctxend'] - l['ctxbeg'] > 2 for l in kls['lines']))
+_, klo, _ = call('concordance', body=dict(KL, ops=[Q], maxRows=5, rowsOffset=10))
+check('kwiclines rowsOffset', [f"#{l['pos']}" for l in klo['lines']] == [l['ref'] for l in base['lines'][10:15]])
+_, klc, _ = call('concordance', body=dict(KL, ops=[Q], maxRows=1000, coll='[tag="J.*"]', collRange='-1,-1'))
+check('kwiclines coll filter = filter op', [l['pos'] for l in klc['lines']] == [l['pos'] for l in kl['lines']])
+st, klg, _ = call('concordance', get=dict(KL, ops=json.dumps([Q, ADJ_LEFT]), maxRows=1000))
+check('kwiclines GET = POST', st == 200 and klg['lines'] == kl['lines'])
+_, klh1, _ = call('concordance', body=dict(KL, ops=chain, maxRows=1000), headers=H)
+_, klh2, hh = call('concordance', body=dict(KL, ops=chain, maxRows=1000))
+check('kwiclines from cache', hh == 'hit' and klh1['lines'] == klh2['lines'], hh)
+for name, extra in [
+        ('kwiclines + showMarkup', {'showMarkup': 1}),
+        ('kwiclines + bad attr', {'attrs': 'word,nosuch'}),
+        ('kwiclines + bad ctx', {'leftCtx': 'a,foo'}),
+        ('kwiclines + too many rows', {'maxRows': 1001}),
+        ('view args without kwiclines', {'format': 'json'})]:
+    st, e, _ = call('concordance', body=dict(KL, ops=[Q], **extra))
+    check(f'{name} rejected', st == 400, (st, e.get('error')))
+st, e, _ = call('sentences', body={'ops': [Q], 'format': 'kwiclines'})
+check('sentences + kwiclines rejected', st == 400, (st, e.get('error')))
 
 print()
 print('FAILED: ' + ', '.join(FAILED) if FAILED else 'ALL OK')

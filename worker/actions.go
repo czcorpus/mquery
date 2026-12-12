@@ -177,6 +177,9 @@ func (w *Worker) concSize(args rdb.ConcordanceArgs) results.ConcSize {
 }
 
 func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
+	if args.KWICView != nil {
+		return w.kwicLines(args)
+	}
 	ans := results.Concordance{
 		Lines: []concordance.Line{},
 	}
