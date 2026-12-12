@@ -28,7 +28,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/czcorpus/cnc-gokit/unireq"
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/czcorpus/cnc-gokit/util"
 	"github.com/gin-gonic/gin"
@@ -72,13 +71,14 @@ type ConcArgsValidator func(args *rdb.ConcordanceArgs) error
 func (a *Actions) SyntaxConcordance(ctx *gin.Context) {
 	a.anyConcordance(
 		ctx,
+		specFromURL(ctx),
 		concFormatJSON,
 		func(queryProps queryProps) rdb.ConcordanceArgs {
 
 			return rdb.ConcordanceArgs{
 				CorpusPath:        a.conf.GetRegistryPath(queryProps.corpusConf.ID),
 				QueryLemma:        ctx.Query("lemma"),
-				Query:             queryProps.query,
+				Ops:               queryProps.ops,
 				Attrs:             queryProps.corpusConf.SyntaxConcordance.ResultAttrs,
 				ShowRefs:          []string{},
 				ParentIdxAttr:     queryProps.corpusConf.SyntaxConcordance.ParentAttr,
@@ -98,12 +98,82 @@ func (a *Actions) SyntaxConcordance(ctx *gin.Context) {
 	)
 }
 
+// concordanceReq are arguments of the /concordance action
+type concordanceReq struct {
+	concSpecArgs
+	Format        concFormat `form:"format" json:"format"`
+	ContextWidth  int        `form:"contextWidth" json:"contextWidth"`
+	ContextStruct *string    `form:"contextStruct" json:"contextStruct"`
+	RowsOffset    int        `form:"rowsOffset" json:"rowsOffset"`
+	MaxRows       int        `form:"maxRows" json:"maxRows"`
+	Coll          string     `form:"coll" json:"coll"`
+	CollRange     string     `form:"collRange" json:"collRange"`
+	NoShuffle     flagArg    `form:"noShuffle" json:"noShuffle"`
+	ShowMarkup    flagArg    `form:"showMarkup" json:"showMarkup"`
+	ShowTextProps int        `form:"showTextProps" json:"showTextProps"`
+} // @name ConcordanceRequest
+
+// viewArgs contains values derived from common arguments
+// related to displaying of concordance lines
+type viewArgs struct {
+	showStructs []string
+	showRefs    []string
+}
+
+func validateViewArgs(format concFormat, rowsOffset, showTextProps int) error {
+	if err := format.Validate(); err != nil {
+		return err
+	}
+	if rowsOffset < 0 {
+		return fmt.Errorf("invalid rowsOffset - must be a non-negative number")
+	}
+	if showTextProps < 0 || showTextProps > 2 {
+		return fmt.Errorf("invalid showTextProps value %d (expected 0, 1 or 2)", showTextProps)
+	}
+	return nil
+}
+
+func mkViewArgs(conf *corpus.MQCorpusSetup, showMarkup flagArg, showTextProps int) viewArgs {
+	ans := viewArgs{showStructs: []string{}, showRefs: []string{}}
+	if showMarkup {
+		ans.showStructs = conf.ConcMarkupStructures
+	}
+	switch showTextProps {
+	case 1:
+		ans.showRefs = conf.ConcTextPropsAttrs()
+	case 2:
+		ans.showRefs = conf.FullConcTextPropsAttrs()
+	}
+	return ans
+}
+
+// parseCollRange parses the `collRange` argument (`left,right`)
+func parseCollRange(rng string) (int, int, error) {
+	rngItems := strings.Split(rng, ",")
+	if len(rngItems) != 2 {
+		return 0, 0, fmt.Errorf("invalid collocate range format (should be 'left,right')")
+	}
+	lft, err := strconv.Atoi(rngItems[0])
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid collocate left range value %s: %w", rngItems[0], err)
+	}
+	rgt, err := strconv.Atoi(rngItems[1])
+	if err != nil {
+		return 0, 0, fmt.Errorf("invalid collocate right range value %s: %w", rngItems[1], err)
+	}
+	return lft, rgt, nil
+}
+
 // Concordance godoc
 // @Summary      Concordance
-// @Description  Search in a corpus for concordances
+// @Description  Search in a corpus for concordances. The concordance is defined either by a query (`q`)
+// @Description  or by a chain of operations (`ops`; a query followed by filters, sorting, sampling,...).
+// @Description  Both variants are available via GET (`ops` as a JSON-encoded list) and POST
+// @Description  (all the arguments as a JSON object; see ConcordanceRequest).
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param        q query string true "The translated query"
+// @Param        q query string false "The translated query (required unless `ops` is used)"
+// @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`)"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        format query string false "For a concordance formatted in Markdown, `markdown` value can be passed" Enums(json,markdown) default(json)
 // @Param        showMarkup query int false "if 1, then markup specifying formatting and structure of text will be displayed along with tokens" enums(0,1) default(0)
@@ -114,113 +184,67 @@ func (a *Actions) SyntaxConcordance(ctx *gin.Context) {
 // @Param        maxRows query int false "Max. number of concordance lines to return. Default is corpus-dependent but mostly around 50"
 // @Param        coll query string false "Optional collocate query (CQL)"
 // @Param        collRange query string false "Specifies where to search the collocate. I.e. this only applies if the `coll` is filled. Format: left,right where negative numbers are on the left side of the KWIC."
-// @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus"
+// @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus (applies only to `q`; with `ops`, lines are never shuffled implicitly)"
 // @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Success      200 {string} text/markdown
 // @Router       /concordance/{corpusId} [get]
 func (a *Actions) Concordance(ctx *gin.Context) {
-	format := concFormat(ctx.DefaultQuery("format", "json"))
-	if err := format.Validate(); err != nil {
+	args := concordanceReq{
+		Format:       concFormatJSON,
+		ContextWidth: ConcordanceDefaultWidth,
+	}
+	if !bindArgs(ctx, &args) {
+		return
+	}
+	if err := validateViewArgs(args.Format, args.RowsOffset, args.ShowTextProps); err != nil {
+		uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
+		return
+	}
+	if args.ContextWidth < 0 || args.ContextWidth > ConcordanceMaxWidth {
 		uniresp.RespondWithErrorJSON(
 			ctx,
-			err,
+			fmt.Errorf("invalid contextWidth - must be between 0 and %d", ConcordanceMaxWidth),
 			http.StatusBadRequest,
 		)
 		return
 	}
-
-	contextWidth, ok := unireq.GetURLIntArgOrFail(ctx, "contextWidth", ConcordanceDefaultWidth)
-	if !ok {
-		return
-	}
-	if contextWidth > ConcordanceMaxWidth {
-		uniresp.RespondWithErrorJSON(
-			ctx,
-			fmt.Errorf("invalid contextWidth - max value is %d", ConcordanceMaxWidth),
-			http.StatusBadRequest,
-		)
-		return
-	}
-
-	maxRows, ok := unireq.GetURLIntArgOrFail(ctx, "maxRows", 0) // default will be added later below
-	if !ok {
-		return
-	}
-
-	rowsOffset, ok := unireq.GetURLIntArgOrFail(ctx, "rowsOffset", 0)
-	if !ok {
-		return
-	}
-
-	noShuffle := ctx.Query("noShuffle") == "1"
 
 	var collLftCtx, collRgtCtx int
-	collQuery := ctx.Request.URL.Query().Get("coll")
-	rng := ctx.Request.URL.Query().Get("collRange")
-	if collQuery != "" && rng != "" {
+	if args.Coll != "" && args.CollRange != "" {
 		var err error
-		rngItems := strings.Split(rng, ",")
-		if len(rngItems) != 2 {
-			uniresp.RespondWithErrorJSON(
-				ctx,
-				fmt.Errorf("invalid collocate range format (should be 'left,right')"),
-				http.StatusBadRequest,
-			)
-			return
-		}
-		collLftCtx, err = strconv.Atoi(rngItems[0])
+		collLftCtx, collRgtCtx, err = parseCollRange(args.CollRange)
 		if err != nil {
-			uniresp.RespondWithErrorJSON(
-				ctx,
-				fmt.Errorf("invalid collocate left range value %s: %w", rngItems[0], err),
-				http.StatusBadRequest,
-			)
-			return
-		}
-		collRgtCtx, err = strconv.Atoi(rngItems[1])
-		if err != nil {
-			uniresp.RespondWithErrorJSON(
-				ctx,
-				fmt.Errorf("invalid collocate right range value %s: %w", rngItems[1], err),
-				http.StatusBadRequest,
-			)
+			uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
 			return
 		}
 	}
 
 	a.anyConcordance(
 		ctx,
-		format,
+		args.concSpecArgs,
+		args.Format,
 		func(queryProps queryProps) rdb.ConcordanceArgs {
-			showStructs := []string{}
-			if ctx.Query("showMarkup") == "1" {
-				showStructs = queryProps.corpusConf.ConcMarkupStructures
+			view := mkViewArgs(queryProps.corpusConf, args.ShowMarkup, args.ShowTextProps)
+			contextStruct := queryProps.corpusConf.ViewContextStruct
+			if args.ContextStruct != nil {
+				contextStruct = *args.ContextStruct
 			}
-			showRefs := []string{}
-			switch ctx.Query("showTextProps") {
-			case "1":
-				showRefs = queryProps.corpusConf.ConcTextPropsAttrs()
-			case "2":
-				showRefs = queryProps.corpusConf.FullConcTextPropsAttrs()
-			}
-			contextStruct := ctx.DefaultQuery("contextStruct", queryProps.corpusConf.ViewContextStruct)
-
 			return rdb.ConcordanceArgs{
 				CorpusPath:        a.conf.GetRegistryPath(queryProps.corpusConf.ID),
 				SubcPath:          queryProps.savedSubcorpus,
-				Query:             queryProps.query,
-				CollQuery:         collQuery,
+				Ops:               queryProps.ops,
+				CollQuery:         args.Coll,
 				CollLftCtx:        collLftCtx,
 				CollRgtCtx:        collRgtCtx,
 				Attrs:             queryProps.corpusConf.PosAttrs.GetIDs(),
 				ParentIdxAttr:     queryProps.corpusConf.SyntaxConcordance.ParentAttr,
-				ShowStructs:       showStructs,
-				ShowRefs:          showRefs,
-				MaxItems:          util.Ternary(maxRows > 0, maxRows, queryProps.corpusConf.MaximumRecords),
-				RowsOffset:        rowsOffset,
-				MaxContext:        contextWidth,
-				Shuffle:           !noShuffle,
+				ShowStructs:       view.showStructs,
+				ShowRefs:          view.showRefs,
+				MaxItems:          util.Ternary(args.MaxRows > 0, args.MaxRows, queryProps.corpusConf.MaximumRecords),
+				RowsOffset:        args.RowsOffset,
+				MaxContext:        args.ContextWidth,
+				Shuffle:           queryProps.plainQuery && !bool(args.NoShuffle),
 				ViewContextStruct: contextStruct,
 			}
 		},
@@ -228,65 +252,62 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 	)
 }
 
+// sentencesReq are arguments of the /sentences action
+type sentencesReq struct {
+	concSpecArgs
+	Format        concFormat `form:"format" json:"format"`
+	RowsOffset    int        `form:"rowsOffset" json:"rowsOffset"`
+	NoShuffle     flagArg    `form:"noShuffle" json:"noShuffle"`
+	ShowMarkup    flagArg    `form:"showMarkup" json:"showMarkup"`
+	ShowTextProps int        `form:"showTextProps" json:"showTextProps"`
+} // @name SentencesRequest
+
 // Sentences godoc
 // @Summary      Sentences
 // @Description  Search in a corpus for matching sentences. This is an alternative to the
-// @Description  /concordance/{corpusId} endpoint.
+// @Description  /concordance/{corpusId} endpoint. The concordance can be defined also by a chain
+// @Description  of operations (`ops`) and the arguments can be sent via POST (see SentencesRequest).
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param        q query string true "The translated query"
+// @Param        q query string false "The translated query (required unless `ops` is used)"
+// @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`)"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        format query string false "For a concordance formatted in Markdown, `markdown` value can be passed" enums(json,markdown) default(json)
 // @Param        showMarkup query int false "if 1, then markup specifying formatting and structure of text will be displayed along with tokens" enums(0,1) default(0)
 // @Param        showTextProps query int false "if 1, then basic text metadata (e.g. author, publication year) will be attached to each line. Value 2 shows all the available attributes." enums(0,1,2) default(0)
-// @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus"
+// @Param        rowsOffset query int false "Take results starting from this row number (first row = 0)"
+// @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus (applies only to `q`)"
 // @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Success      200 {string} text/markdown
 // @Router       /sentences/{corpusId} [get]
 func (a *Actions) Sentences(ctx *gin.Context) {
-	format := concFormat(ctx.DefaultQuery("format", "json"))
-	if err := format.Validate(); err != nil {
-		uniresp.RespondWithErrorJSON(
-			ctx,
-			err,
-			http.StatusBadRequest,
-		)
+	args := sentencesReq{Format: concFormatJSON}
+	if !bindArgs(ctx, &args) {
 		return
 	}
-	rowsOffset, ok := unireq.GetURLIntArgOrFail(ctx, "rowsOffset", 0)
-	if !ok {
+	if err := validateViewArgs(args.Format, args.RowsOffset, args.ShowTextProps); err != nil {
+		uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
 		return
 	}
 	a.anyConcordance(
 		ctx,
-		format,
+		args.concSpecArgs,
+		args.Format,
 		func(queryProps queryProps) rdb.ConcordanceArgs {
-			showStructs := []string{}
-			if ctx.Query("showMarkup") == "1" {
-				showStructs = queryProps.corpusConf.ConcMarkupStructures
-			}
-			showRefs := []string{}
-			switch ctx.Query("showTextProps") {
-			case "1":
-				showRefs = queryProps.corpusConf.ConcTextPropsAttrs()
-			case "2":
-				showRefs = queryProps.corpusConf.FullConcTextPropsAttrs()
-			}
-			noShuffle := ctx.Query("noShuffle") == "1"
-
+			view := mkViewArgs(queryProps.corpusConf, args.ShowMarkup, args.ShowTextProps)
 			return rdb.ConcordanceArgs{
 				CorpusPath:        a.conf.GetRegistryPath(queryProps.corpusConf.ID),
 				SubcPath:          queryProps.savedSubcorpus,
-				Query:             queryProps.query,
+				Ops:               queryProps.ops,
 				Attrs:             queryProps.corpusConf.PosAttrs.GetIDs(),
-				ShowStructs:       showStructs,
-				ShowRefs:          showRefs,
+				ShowStructs:       view.showStructs,
+				ShowRefs:          view.showRefs,
 				ParentIdxAttr:     queryProps.corpusConf.SyntaxConcordance.ParentAttr,
-				RowsOffset:        rowsOffset,
+				RowsOffset:        args.RowsOffset,
 				MaxItems:          queryProps.corpusConf.MaximumRecords,
 				MaxContext:        ConcordanceMaxWidth,
-				Shuffle:           !noShuffle,
+				Shuffle:           queryProps.plainQuery && !bool(args.NoShuffle),
 				ViewContextStruct: queryProps.corpusConf.ViewContextStruct,
 			}
 		},
@@ -301,14 +322,15 @@ func (a *Actions) Sentences(ctx *gin.Context) {
 
 func (a *Actions) anyConcordance(
 	ctx *gin.Context,
+	spec concSpecArgs,
 	format concFormat,
 	argsBuilder ConcArgsBuilder,
 	validator ConcArgsValidator,
 
 ) {
-	queryProps := a.determineQueryProps(ctx)
+	queryProps := a.determineQueryProps(ctx, spec)
 	if queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, queryProps.err, queryProps.status)
+		respondWithQueryPropsError(ctx, queryProps)
 		return
 	}
 	args := argsBuilder(queryProps)
@@ -364,6 +386,11 @@ func (a *Actions) anyConcordance(
 	}
 }
 
+// termFreqReq are arguments of the /term-frequency action
+type termFreqReq struct {
+	concSpecArgs
+} // @name TermFrequencyRequest
+
 // TermFrequency godoc
 // @Summary      TermFrequency
 // @Description  This endpoint retrieves the frequency, instances per million (IPM), and Average
@@ -372,22 +399,27 @@ func (a *Actions) anyConcordance(
 // @Description  concrete words (n-grams) it covers.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param        q query string true "The translated query"
+// @Param        q query string false "The translated query (required unless `ops` is used)"
+// @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`); with POST, see TermFrequencyRequest"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcSizeResponse
 // @Router       /term-frequency/{corpusId} [get]
 func (a *Actions) TermFrequency(ctx *gin.Context) {
-	queryProps := a.determineQueryProps(ctx)
-	if queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, queryProps.err, queryProps.status)
+	var reqArgs termFreqReq
+	if !bindArgs(ctx, &reqArgs) {
 		return
 	}
-	argsBuilder := func(conf *corpus.MQCorpusSetup, q string) rdb.TermFrequencyArgs {
+	queryProps := a.determineQueryProps(ctx, reqArgs.concSpecArgs)
+	if queryProps.hasError() {
+		respondWithQueryPropsError(ctx, queryProps)
+		return
+	}
+	argsBuilder := func(conf *corpus.MQCorpusSetup) rdb.TermFrequencyArgs {
 		return rdb.TermFrequencyArgs{
 			CorpusPath:        a.conf.GetRegistryPath(conf.ID),
 			SubcPath:          queryProps.savedSubcorpus,
-			Query:             q,
+			Ops:               queryProps.ops,
 			Attrs:             conf.PosAttrs.GetIDs(),
 			ParentIdxAttr:     conf.SyntaxConcordance.ParentAttr,
 			RowsOffset:        0, // TODO
@@ -396,10 +428,7 @@ func (a *Actions) TermFrequency(ctx *gin.Context) {
 			ViewContextStruct: conf.ViewContextStruct,
 		}
 	}
-	args := argsBuilder(
-		queryProps.corpusConf,
-		queryProps.query,
-	)
+	args := argsBuilder(queryProps.corpusConf)
 	var ok bool
 	if args.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
 		return

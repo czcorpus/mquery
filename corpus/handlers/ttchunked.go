@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/czcorpus/mquery/corpus"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"math/rand"
@@ -242,7 +243,7 @@ func (a *Actions) streamCalc(query, attr, corpusID string, flimit, maxItems int,
 						Args: rdb.FreqDistribArgs{
 							CorpusPath:  corpusPath,
 							SubcPath:    subcx,
-							Query:       query,
+							Ops:         concops.FromQuery(query),
 							Crit:        fmt.Sprintf("%s 0", attr),
 							IsTextTypes: true,
 							FreqLimit:   flimit,

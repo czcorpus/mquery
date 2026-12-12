@@ -20,6 +20,7 @@ package worker
 
 import (
 	"fmt"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/mango"
 	"github.com/czcorpus/mquery/merror"
 	"github.com/czcorpus/mquery/rdb/results"
@@ -94,7 +95,8 @@ func extractAttrFromTTCrit(crit string) string {
 
 func wrapError(err error) error {
 	switch err.(type) {
-	case merror.InputError, merror.RecoveredError, merror.TimeoutError, *merror.InternalError:
+	case merror.InputError, merror.RecoveredError, merror.TimeoutError, *merror.InternalError,
+		*concops.OpError:
 		return err
 	default:
 		return merror.InternalError{Msg: err.Error()}

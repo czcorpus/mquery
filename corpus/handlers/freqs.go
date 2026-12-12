@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/czcorpus/mquery/corpus"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
@@ -30,7 +31,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/czcorpus/cnc-gokit/unireq"
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -44,12 +44,22 @@ const (
 	MaxFreqResultItems = 20
 )
 
+// freqsReq are arguments of the /freqs action
+type freqsReq struct {
+	concSpecArgs
+	Attr      string  `form:"attr" json:"attr"`
+	MatchCase flagArg `form:"matchCase" json:"matchCase"`
+	MaxItems  int     `form:"maxItems" json:"maxItems"`
+	FreqLimit int     `form:"flimit" json:"flimit"`
+} // @name FreqsRequest
+
 // FreqDistrib godoc
 // @Summary      FreqDistrib
 // @Description  Calculate a frequency distribution for a searched term (KWIC).
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param        q query string true "The translated query"
+// @Param        q query string false "The translated query (required unless `ops` is used)"
+// @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`); with POST, see FreqsRequest"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        attr query string false "a positional attribute (e.g. `word`, `lemma`, `tag`) the frequency will be calculated on" default(lemma)
 // @Param        matchCase query int false " " enums(0, 1)
@@ -59,42 +69,29 @@ const (
 // @Success      200 {object} results.FreqDistribResponse
 // @Router       /freqs/{corpusId} [get]
 func (a *Actions) FreqDistrib(ctx *gin.Context) {
-	queryProps := a.determineQueryProps(ctx)
+	args := freqsReq{
+		Attr:      DefaultFreqAttr,
+		FreqLimit: DefaultFreqLimit,
+		MaxItems:  MaxFreqResultItems,
+	}
+	if !bindArgs(ctx, &args) {
+		return
+	}
+	queryProps := a.determineQueryProps(ctx, args.concSpecArgs)
 	if queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, queryProps.err, queryProps.status)
+		respondWithQueryPropsError(ctx, queryProps)
 		return
 	}
-	flimit := DefaultFreqLimit
-	if ctx.Request.URL.Query().Has("flimit") {
-		var err error
-		flimit, err = strconv.Atoi(ctx.Request.URL.Query().Get("flimit"))
-		if err != nil {
-			uniresp.WriteJSONErrorResponse(
-				ctx.Writer,
-				uniresp.NewActionErrorFrom(err),
-				http.StatusUnprocessableEntity,
-			)
-			return
-		}
+	if args.Attr == "" {
+		args.Attr = DefaultFreqAttr
 	}
-	attr := ctx.Request.URL.Query().Get("attr")
-	if attr == "" {
-		attr = DefaultFreqAttr
-	}
-	matchCase := ctx.Request.URL.Query().Get("matchCase")
-	var ic string
-	if matchCase == "1" {
+	ic := "i"
+	if args.MatchCase {
 		ic = "e"
-
-	} else {
-		ic = "i"
 	}
-	fcrit := fmt.Sprintf(defaultFreqCritTpl, attr, ic)
-
-	maxItems, ok := unireq.GetURLIntArgOrFail(ctx, "maxItems", MaxFreqResultItems)
-	if !ok {
-		return
-	}
+	fcrit := fmt.Sprintf(defaultFreqCritTpl, args.Attr, ic)
+	flimit := args.FreqLimit
+	maxItems := args.MaxItems
 
 	ccTTL, ok := a.concCacheTTL(ctx)
 	if !ok {
@@ -108,7 +105,7 @@ func (a *Actions) FreqDistrib(ctx *gin.Context) {
 			Args: rdb.FreqDistribArgs{
 				CorpusPath:   corpusPath,
 				SubcPath:     queryProps.savedSubcorpus,
-				Query:        queryProps.query,
+				Ops:          queryProps.ops,
 				Crit:         fcrit,
 				FreqLimit:    flimit,
 				MaxItems:     maxItems,
@@ -159,9 +156,9 @@ func (a *Actions) FreqDistrib(ctx *gin.Context) {
 // @Success      200 {object} results.FreqDistrib
 // @Router       /freqs2/{corpusId} [get]
 func (a *Actions) FreqDistribParallel(ctx *gin.Context) {
-	queryProps := a.determineQueryProps(ctx)
+	queryProps := a.determineQueryProps(ctx, specFromURL(ctx))
 	if queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, queryProps.err, queryProps.status)
+		respondWithQueryPropsError(ctx, queryProps)
 		return
 	}
 
@@ -252,7 +249,7 @@ func (a *Actions) FreqDistribParallel(ctx *gin.Context) {
 				Args: rdb.FreqDistribArgs{
 					CorpusPath: corpusPath,
 					SubcPath:   subc,
-					Query:      q,
+					Ops:        concops.FromQuery(q),
 					Crit:       fcrit,
 					FreqLimit:  flimit,
 					MaxItems:   maxItems,

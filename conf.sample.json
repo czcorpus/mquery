@@ -21,6 +21,7 @@
             "maxDiskBytes": 50000000000,
             "sweepIntervalSecs": 60
         },
+        "maxConcOps": 20,
         "resources": [
             {
                 "id": "syn2020",

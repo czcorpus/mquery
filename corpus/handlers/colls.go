@@ -24,7 +24,6 @@ import (
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
 
-	"github.com/czcorpus/cnc-gokit/unireq"
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
 )
@@ -42,6 +41,7 @@ const (
 type collArgs struct {
 	queryProps  queryProps
 	measure     string
+	srchAttr    string
 	srchLeft    int
 	srchRight   int
 	minCollFreq int
@@ -51,25 +51,52 @@ type collArgs struct {
 	event       string
 }
 
+// collsReq are arguments of the /collocations action
+type collsReq struct {
+	concSpecArgs
+	Measure     string `form:"measure" json:"measure"`
+	SrchAttr    string `form:"srchAttr" json:"srchAttr"`
+	SrchLeft    int    `form:"srchLeft" json:"srchLeft"`
+	SrchRight   int    `form:"srchRight" json:"srchRight"`
+	MinCollFreq int    `form:"minCollFreq" json:"minCollFreq"`
+	// MinCorpFreq defaults to MinCollFreq
+	MinCorpFreq *int   `form:"minCorpFreq" json:"minCorpFreq"`
+	MaxItems    int    `form:"maxItems" json:"maxItems"`
+	MinItems    int    `form:"minItems" json:"minItems"`
+	Event       string `form:"event" json:"event"`
+} // @name CollocationsRequest
+
 func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 	var ans collArgs
-
-	ans.queryProps = a.determineQueryProps(ctx)
-	if ans.queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, ans.queryProps.err, ans.queryProps.status)
+	req := collsReq{
+		Measure:     DefaultCollocationFunc,
+		SrchAttr:    CollDefaultAttr,
+		SrchLeft:    DefaultSrchLeft,
+		SrchRight:   DefaultSrchRight,
+		MinCollFreq: DefaultMinCollFreq,
+		MaxItems:    DefaultCollMaxItems,
+		MinItems:    DefaultCollMinItems,
+	}
+	if !bindArgs(ctx, &req) {
 		return ans, false
 	}
 
-	ans.measure = ctx.Request.URL.Query().Get("measure")
+	ans.queryProps = a.determineQueryProps(ctx, req.concSpecArgs)
+	if ans.queryProps.hasError() {
+		respondWithQueryPropsError(ctx, ans.queryProps)
+		return ans, false
+	}
+
+	ans.measure = req.Measure
 	if ans.measure == "" {
 		ans.measure = DefaultCollocationFunc
 	}
-
-	var ok bool
-	ans.srchLeft, ok = unireq.GetURLIntArgOrFail(ctx, "srchLeft", DefaultSrchLeft)
-	if !ok {
-		return ans, false
+	ans.srchAttr = req.SrchAttr
+	if ans.srchAttr == "" {
+		ans.srchAttr = CollDefaultAttr
 	}
+
+	ans.srchLeft = req.SrchLeft
 	if ans.srchLeft < 0 {
 		uniresp.RespondWithErrorJSON(
 			ctx,
@@ -78,10 +105,7 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 		)
 		return ans, false
 	}
-	ans.srchRight, ok = unireq.GetURLIntArgOrFail(ctx, "srchRight", DefaultSrchRight)
-	if !ok {
-		return ans, false
-	}
+	ans.srchRight = req.SrchRight
 	if ans.srchRight < 0 {
 		uniresp.RespondWithErrorJSON(
 			ctx,
@@ -100,28 +124,14 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 		return ans, false
 	}
 
-	ans.minCollFreq, ok = unireq.GetURLIntArgOrFail(ctx, "minCollFreq", DefaultMinCollFreq)
-	if !ok {
-		return ans, false
+	ans.minCollFreq = req.MinCollFreq
+	ans.minCorpFreq = ans.minCollFreq
+	if req.MinCorpFreq != nil {
+		ans.minCorpFreq = *req.MinCorpFreq
 	}
-
-	ans.minCorpFreq, ok = unireq.GetURLIntArgOrFail(ctx, "minCorpFreq", ans.minCollFreq)
-	if !ok {
-		return ans, false
-	}
-
-	ans.maxItems, ok = unireq.GetURLIntArgOrFail(ctx, "maxItems", DefaultCollMaxItems)
-	if !ok {
-		return ans, false
-	}
-
-	ans.minItems, ok = unireq.GetURLIntArgOrFail(ctx, "minItems", DefaultCollMinItems)
-	if !ok {
-		return ans, false
-	}
-
-	ans.event = ctx.Query("event")
-
+	ans.maxItems = req.MaxItems
+	ans.minItems = req.MinItems
+	ans.event = req.Event
 	return ans, true
 }
 
@@ -131,7 +141,8 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 // @Description  in descending order by their collocation score.
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param        q query string true "The translated query"
+// @Param        q query string false "The translated query (required unless `ops` is used)"
+// @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`); with POST, see CollocationsRequest"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        measure query string false "a collocation measure" enums(absFreq, logLikelihood, logDice, minSensitivity, mutualInfo, mutualInfo3, mutualInfoLogF, relFreq, tScore) default(logDice)
 // @Param        srchLeft query int false "left range for candidates searching; values must be greater or equal to 1 (1 stands for words right before the searched term)" default(5)
@@ -150,11 +161,7 @@ func (a *Actions) Collocations(ctx *gin.Context) {
 	}
 
 	corpusPath := a.conf.GetRegistryPath(collArgs.queryProps.corpus)
-
-	srchAttr := ctx.Request.URL.Query().Get("srchAttr")
-	if srchAttr == "" {
-		srchAttr = CollDefaultAttr
-	}
+	srchAttr := collArgs.srchAttr
 
 	ccTTL, ok := a.concCacheTTL(ctx)
 	if !ok {
@@ -167,7 +174,7 @@ func (a *Actions) Collocations(ctx *gin.Context) {
 			Args: rdb.CollocationsArgs{
 				CorpusPath: corpusPath,
 				SubcPath:   collArgs.queryProps.savedSubcorpus,
-				Query:      collArgs.queryProps.query,
+				Ops:        collArgs.queryProps.ops,
 				Attr:       srchAttr,
 				Measure:    collArgs.measure,
 				// Note: see the range below and note that the left context

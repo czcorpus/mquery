@@ -43,19 +43,66 @@ typedef long long int PosInt;
 #define CONC_CACHE_SKIP_SIZE 4    // computed, not stored - too large
 #define CONC_CACHE_SKIP_ALIGNED 5 // computed, not stored - contains aligned data
 #define CONC_CACHE_STORE_FAILED 6 // computed, storing failed (see err)
+// note: with a partially loaded chain (ConcCacheInfo.loadedOps > 0),
+// the status describes what happened with the whole chain
+
+/**
+ * Concordance operations (see corpus/concops); each one maps
+ * to a single Manatee call.
+ */
+#define CONC_OP_QUERY 1           // q, s1 = default attribute (optional)
+#define CONC_OP_FILTER 2          // q, s1 = from, s2 = to, num = rank, flag1 = positive, flag2 = exclude KWIC
+#define CONC_OP_SORT 3            // s1 = Manatee sort criterion
+#define CONC_OP_SAMPLE 4          // num = size
+#define CONC_OP_SHUFFLE 5         // seed
+#define CONC_OP_REMOVE_NESTED 6
+#define CONC_OP_FIRST_IN_STRUCT 7 // s1 = structure
+#define CONC_OP_SWAP_KWIC_COLL 8  // num = collocation number
+
+typedef struct ConcOp {
+    int type;
+    const char * q;
+    const char * s1;
+    const char * s2;
+    PosInt num;
+    unsigned long long seed;
+    int flag1;
+    int flag2;
+} ConcOp;
+
+/**
+ * ConcSpec defines a concordance as a chain of operations.
+ * The first operation must be CONC_OP_QUERY.
+ */
+typedef struct ConcSpec {
+    const ConcOp * ops;
+    int numOps;
+} ConcSpec;
+
+/**
+ * Kinds of errors related to a concrete operation (see errOp, errOpKind
+ * in return values)
+ */
+#define CONC_OP_ERR_GENERAL 0
+#define CONC_OP_ERR_CQL 1 // invalid CQL query
 
 /**
  * ConcCacheArgs specifies how a concordance file cache should be used
  * when obtaining a concordance.
  */
 typedef struct ConcCacheArgs {
-    // path is the cache file path; empty string or NULL disables caching
+    // path is the cache file path of the whole chain (used for storing);
+    // empty string or NULL disables storing (and status reporting)
     const char * path;
     // tmpPath is a unique path (in the same directory as `path`)
     // a new concordance is first written to (and then renamed to `path`)
     const char * tmpPath;
-    // allowLoad - if 0, an existing file will be ignored (e.g. expired one)
-    int allowLoad;
+    // loadPaths are cache files to try to load (in the order given - i.e. the
+    // longest prefix first); loadPrefixLens[i] is the number of operations
+    // the concordance in loadPaths[i] represents
+    const char ** loadPaths;
+    const int * loadPrefixLens;
+    int numLoadPaths;
     // maxStoreSize - max. concordance size to be stored; < 0 means "do not store"
     PosInt maxStoreSize;
     // storeExpiry is a UNIX timestamp set as the stored file's mtime
@@ -72,6 +119,9 @@ typedef struct ConcCacheArgs {
 typedef struct ConcCacheInfo {
     int status;
     const char * err;
+    // loadedOps is the number of operations of the loaded cached
+    // concordance (0 = nothing loaded)
+    int loadedOps;
 } ConcCacheInfo;
 
 /**
@@ -110,6 +160,11 @@ typedef struct ConcSizeRetVal {
     PosInt searchSize;
     const char * err;
     ConcCacheInfo concCache;
+    // errOp is a 1-based index of an operation causing the error
+    // (0 = the error is not related to a concrete operation)
+    int errOp;
+    // errOpKind - see CONC_OP_ERR_* (relevant only if errOp > 0)
+    int errOpKind;
 } ConcSizeRetVal;
 
 typedef struct CompileFrqRetVal {
@@ -125,6 +180,11 @@ typedef struct FreqsRetval {
     PosInt searchSize;
     const char * err;
     ConcCacheInfo concCache;
+    // errOp is a 1-based index of an operation causing the error
+    // (0 = the error is not related to a concrete operation)
+    int errOp;
+    // errOpKind - see CONC_OP_ERR_* (relevant only if errOp > 0)
+    int errOpKind;
 } FreqsRetval;
 
 
@@ -142,6 +202,11 @@ typedef struct CollsRetVal {
     PosInt searchSize;
     const char * err;
     ConcCacheInfo concCache;
+    // errOp is a 1-based index of an operation causing the error
+    // (0 = the error is not related to a concrete operation)
+    int errOp;
+    // errOpKind - see CONC_OP_ERR_* (relevant only if errOp > 0)
+    int errOpKind;
 } CollsRetVal;
 
 typedef struct KWICRowsRetval {
@@ -156,6 +221,11 @@ typedef struct KWICRowsRetval {
     // (or the corpus size if no subcorpus is involved)
     PosInt searchSize;
     ConcCacheInfo concCache;
+    // errOp is a 1-based index of an operation causing the error
+    // (0 = the error is not related to a concrete operation)
+    int errOp;
+    // errOpKind - see CONC_OP_ERR_* (relevant only if errOp > 0)
+    int errOpKind;
 } KWICRowsRetval;
 
 typedef struct CorpRegionRetval {
@@ -180,7 +250,7 @@ CorpusSizeRetrval get_corpus_size(const char* corpusPath);
 
 CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop);
 
-ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, const char* query, ConcCacheArgs cc);
+ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, ConcSpec spec, ConcCacheArgs cc);
 
 CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath, const char* attr);
 
@@ -196,7 +266,7 @@ PosInt int_vector_get_element(MVector v, int i);
 
 PosInt int_vector_get_size(MVector v);
 
-FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit, ConcCacheArgs cc);
+FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spec, const char* fcrit, PosInt flimit, ConcCacheArgs cc);
 
 /**
  * WordListRetval contains result of the `word_list` function.
@@ -258,7 +328,7 @@ WordListRetval word_list(
  * larger value.
  *
  * @param corpusPath
- * @param query
+ * @param spec concordance definition (a chain of operations)
  * @param attrs Positional attributes (comma-separated) to be attached to returned tokens
  * @param limit
  * @return KWICRowsRetval
@@ -266,7 +336,7 @@ WordListRetval word_list(
 KWICRowsRetval conc_examples(
     const char* corpusPath,
     const char* subcPath,
-    const char*query,
+    ConcSpec spec,
     const char* attrs,
     const char* structs,
     const char* refs,
@@ -285,7 +355,7 @@ void conc_examples_free(KWICRowsV value, int numItems);
 KWICRowsRetval conc_examples_with_coll_phrase(
     const char* corpusPath,
     const char* subcPath,
-    const char* query,
+    ConcSpec spec,
     const char* collQuery,
     const char* lctx,
     const char* rctx,
@@ -312,7 +382,7 @@ CorpRegionRetval get_corp_region(
 CollsRetVal collocations(
     const char* corpusPath,
     const char* subcPath,
-    const char* query,
+    ConcSpec spec,
     const char * attrName,
     char collFn,
     char sortFunCode,

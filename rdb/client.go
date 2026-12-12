@@ -24,6 +24,7 @@ import (
 	"encoding/gob"
 	"errors"
 	"fmt"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/merror"
 	"strings"
 	"time"
@@ -63,9 +64,11 @@ type CorpusInfoArgs struct {
 // --------------
 
 type FreqDistribArgs struct {
-	CorpusPath  string
-	SubcPath    string
-	Query       string
+	CorpusPath string
+	SubcPath   string
+	// Ops defines the concordance as a chain of operations
+	// (a plain query is a chain with a single operation)
+	Ops         []concops.Op
 	Crit        string
 	IsTextTypes bool
 	FreqLimit   int
@@ -94,10 +97,12 @@ type WordListArgs struct {
 type CollocationsArgs struct {
 	CorpusPath string
 	SubcPath   string
-	Query      string
-	Attr       string
-	Measure    string
-	SrchRange  [2]int
+	// Ops defines the concordance as a chain of operations
+	// (a plain query is a chain with a single operation)
+	Ops       []concops.Op
+	Attr      string
+	Measure   string
+	SrchRange [2]int
 
 	// MinFreq is the minimum frequency of the collocate in the collocation
 	MinFreq int64
@@ -118,9 +123,11 @@ type TermFrequencyArgs ConcordanceArgs
 // --------------
 
 type ConcordanceArgs struct {
-	CorpusPath        string
-	SubcPath          string
-	Query             string
+	CorpusPath string
+	SubcPath   string
+	// Ops defines the concordance as a chain of operations
+	// (a plain query is a chain with a single operation)
+	Ops               []concops.Op
 	QueryLemma        string
 	CollQuery         string
 	CollLftCtx        int
@@ -145,7 +152,7 @@ type ConcordanceArgs struct {
 // suitable e.g. for reporting, error messages etc.
 func (args *ConcordanceArgs) AsDescription() string {
 	var ans strings.Builder
-	ans.WriteString(args.Query)
+	ans.WriteString(concops.Describe(args.Ops))
 	if args.CollQuery != "" {
 		ans.WriteString(fmt.Sprintf(" (coll: %s)", args.CollQuery))
 	}

@@ -40,6 +40,7 @@ import (
 	"github.com/czcorpus/mquery/cmd/mquery/docs"
 	"github.com/czcorpus/mquery/cnf"
 	"github.com/czcorpus/mquery/corpus/conccache"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/corpus/handlers"
 	"github.com/czcorpus/mquery/general"
 	"github.com/czcorpus/mquery/merror"
@@ -87,6 +88,7 @@ func init() {
 	gob.Register(merror.RecoveredError{})
 	gob.Register(merror.TimeoutError{})
 	gob.Register(rdb.ErrorResult{})
+	gob.Register(&concops.OpError{})
 }
 
 type service interface {

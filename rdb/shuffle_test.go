@@ -19,6 +19,7 @@
 package rdb
 
 import (
+	"github.com/czcorpus/mquery/corpus/concops"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,7 +33,7 @@ func concArgs() ConcordanceArgs {
 	return ConcordanceArgs{
 		CorpusPath:        "/example/install-a/registry/syn2020",
 		SubcPath:          "/example/install-a/subc/JG/JGa4AcIg/data.subc",
-		Query:             `[lemma="pes"]`,
+		Ops:               concops.FromQuery(`[lemma="pes"]`),
 		Attrs:             []string{"word", "lemma"},
 		RowsOffset:        0,
 		MaxItems:          50,
@@ -65,7 +66,7 @@ func TestShuffleSeedDifferentConcordances(t *testing.T) {
 		func(a *ConcordanceArgs) { a.CorpusPath = "/example/install-a/registry/syn2015" },
 		func(a *ConcordanceArgs) { a.SubcPath = "" },
 		func(a *ConcordanceArgs) { a.SubcPath = "/example/install-a/subc/LC/LcwOIcoy/data.subc" },
-		func(a *ConcordanceArgs) { a.Query = `[lemma="kočka"]` },
+		func(a *ConcordanceArgs) { a.Ops = concops.FromQuery(`[lemma="kočka"]`) },
 		func(a *ConcordanceArgs) { a.CollQuery = `[lemma="velký"]` },
 		func(a *ConcordanceArgs) { a.CollQuery = `[lemma="velký"]`; a.CollLftCtx = -3 },
 	}
@@ -81,9 +82,9 @@ func TestShuffleSeedDifferentConcordances(t *testing.T) {
 
 func TestShuffleSeedFieldBoundaries(t *testing.T) {
 	a := concArgs()
-	a.Query, a.CollQuery = "ab", "c"
+	a.Ops, a.CollQuery = concops.FromQuery("ab"), "c"
 	b := concArgs()
-	b.Query, b.CollQuery = "a", "bc"
+	b.Ops, b.CollQuery = concops.FromQuery("a"), "bc"
 	assert.NotEqual(t, a.ShuffleSeed(), b.ShuffleSeed())
 }
 

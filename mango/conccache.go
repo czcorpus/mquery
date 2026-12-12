@@ -53,9 +53,10 @@ type ConcCacheArgs struct {
 	// renamed to Path.
 	TmpPath string
 
-	// AllowLoad - if false, an existing cache file is ignored
-	// (e.g. because it has already expired)
-	AllowLoad bool
+	// Load lists cached concordances to try to load (in the order
+	// given - typically the longest prefix of the chain first).
+	// Expired files should not be listed.
+	Load []ConcCacheLoadPath
 
 	// MaxStoreSize is the max. concordance size to be stored.
 	// A negative value means "do not store".
@@ -67,18 +68,32 @@ type ConcCacheArgs struct {
 	StoreExpiry time.Time
 }
 
+// ConcCacheLoadPath is a cached concordance file representing
+// the first PrefixLen operations of a chain
+type ConcCacheLoadPath struct {
+	Path      string
+	PrefixLen int
+}
+
 func (cc ConcCacheArgs) toC(cs *cStrings) C.ConcCacheArgs {
-	var allowLoad C.int
-	if cc.AllowLoad {
-		allowLoad = 1
-	}
-	return C.ConcCacheArgs{
+	ans := C.ConcCacheArgs{
 		path:         cs.new(cc.Path),
 		tmpPath:      cs.new(cc.TmpPath),
-		allowLoad:    allowLoad,
 		maxStoreSize: C.longlong(cc.MaxStoreSize),
 		storeExpiry:  C.longlong(cc.StoreExpiry.Unix()),
 	}
+	if n := len(cc.Load); n > 0 {
+		paths := unsafe.Slice((**C.char)(cs.calloc(n, unsafe.Sizeof((*C.char)(nil)))), n)
+		lens := unsafe.Slice((*C.int)(cs.calloc(n, unsafe.Sizeof(C.int(0)))), n)
+		for i, item := range cc.Load {
+			paths[i] = cs.new(item.Path)
+			lens[i] = C.int(item.PrefixLen)
+		}
+		ans.loadPaths = &paths[0]
+		ans.loadPrefixLens = &lens[0]
+		ans.numLoadPaths = C.int(n)
+	}
+	return ans
 }
 
 // ConcCacheInfo reports the outcome of a concordance cache usage.
@@ -87,12 +102,19 @@ func (cc ConcCacheArgs) toC(cs *cStrings) C.ConcCacheArgs {
 type ConcCacheInfo struct {
 	Status ConcCacheStatus
 	Err    string
+
+	// LoadedOps is the number of chain operations loaded
+	// from the cache (0 = nothing loaded)
+	LoadedOps int
 }
 
 // importConcCacheInfo converts C cache info into the Go version
 // and releases the C-allocated error message.
 func importConcCacheInfo(ci C.ConcCacheInfo) ConcCacheInfo {
-	ans := ConcCacheInfo{Status: ConcCacheStatus(ci.status)}
+	ans := ConcCacheInfo{
+		Status:    ConcCacheStatus(ci.status),
+		LoadedOps: int(ci.loadedOps),
+	}
 	if ci.err != nil {
 		ans.Err = C.GoString(ci.err)
 		C.free(unsafe.Pointer(ci.err))

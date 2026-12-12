@@ -20,6 +20,7 @@ package rdb
 
 import (
 	"errors"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/merror"
 	"testing"
 
@@ -60,6 +61,26 @@ func TestIsUserError(t *testing.T) {
 			false,
 		},
 		{"system error", errors.New("FileAccessError (/var/lib/manatee/data/syn2020/word.lex)"), false},
+		{
+			"base query syntax error",
+			&concops.OpError{Index: 0, Code: concops.ErrCodeCQLSyntaxError, Msg: "syntax error, unexpected end of file"},
+			true,
+		},
+		{
+			"base query unknown attribute",
+			&concops.OpError{Index: 0, Code: concops.ErrCodeOpFailed, Msg: "AttrNotFound (lemmma) near position 9"},
+			true,
+		},
+		{
+			"base query system error",
+			&concops.OpError{Index: 0, Code: concops.ErrCodeOpFailed, Msg: "FileAccessError (/x/word.lex)"},
+			false,
+		},
+		{
+			"failed operation",
+			&concops.OpError{Index: 2, Code: concops.ErrCodeOpFailed, Msg: "AttrNotFound (foo)"},
+			true,
+		},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.want, IsUserError(c.err), c.name)

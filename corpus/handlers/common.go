@@ -20,9 +20,9 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"github.com/czcorpus/mquery/corpus"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/rdb"
 	"net/http"
 	"reflect"
@@ -42,10 +42,22 @@ const (
 type queryProps struct {
 	corpus         string
 	savedSubcorpus string
-	query          string
-	err            error
-	corpusConf     *corpus.MQCorpusSetup
-	status         int
+
+	// query is the base CQL query (incl. a possible subcorpus restriction)
+	query string
+
+	// ops is the concordance definition passed to workers
+	ops []concops.Op
+
+	// plainQuery is true if the concordance has been defined
+	// by a plain query (`q`) and not by a chain of operations.
+	// In such case, the legacy behavior (e.g. implicit shuffling)
+	// applies.
+	plainQuery bool
+
+	err        error
+	corpusConf *corpus.MQCorpusSetup
+	status     int
 }
 
 func (qp queryProps) hasError() bool {
@@ -77,15 +89,15 @@ func (a *Actions) canAccessCorpusOrFail(ctx *gin.Context, corpusID string) bool 
 	return true
 }
 
-// determineQueryProps searches for common arguments
+// determineQueryProps processes common arguments
 // required for most query+operation actions (freqs, colls, concordance)
 // and tests whether the corpus can be accessed (if not proper err and status
 // are set)
 //
 // Those are:
-// * `q` for Manatee CQL query
+// * `q` for Manatee CQL query or `ops` for a chain of operations
 // * `subcorpus` for a named ad-hoc subcorpus
-func (a *Actions) determineQueryProps(ctx *gin.Context) queryProps {
+func (a *Actions) determineQueryProps(ctx *gin.Context, spec concSpecArgs) queryProps {
 	var ans queryProps
 	ans.corpus = ctx.Param("corpusId")
 	corpusConf := a.conf.GetCorp(ans.corpus)
@@ -102,13 +114,25 @@ func (a *Actions) determineQueryProps(ctx *gin.Context) queryProps {
 	ans.corpusConf = corpusConf
 
 	var ttCQL string
-	userQuery := ctx.Query("q")
-	if userQuery == "" {
-		ans.err = errors.New("missing `q` argument")
+	ops, isPlain, err := spec.resolveOps()
+	if err != nil {
+		ans.err = err
 		ans.status = http.StatusBadRequest
 		return ans
 	}
-	subc := ctx.Query("subcorpus")
+	vc := concops.ValidationContext{MaxOps: a.conf.MaxConcOps}
+	if vc.MaxOps <= 0 {
+		vc.MaxOps = defaultMaxConcOps
+	}
+	if attrs := corpusConf.AllPosAttrs().GetIDs(); len(attrs) > 0 {
+		vc.PosAttrs = attrs
+	}
+	if err := concops.Validate(ops, vc); err != nil {
+		ans.err = err
+		ans.status = http.StatusBadRequest
+		return ans
+	}
+	subc := spec.Subcorpus
 	if subc != "" {
 		ttCQL = corpus.SubcorpusToCQL(corpusConf.Subcorpora[subc].TextTypes)
 		if ttCQL == "" {
@@ -124,17 +148,21 @@ func (a *Actions) determineQueryProps(ctx *gin.Context) queryProps {
 			}
 		}
 	}
-	ans.query = userQuery + ttCQL
+	// a text-type subcorpus is applied to the base query
+	ops[0].Q += ttCQL
+	ans.query = ops[0].Q
+	ans.ops = ops
+	ans.plainQuery = isPlain
 	return ans
 }
 
 func (a *Actions) DecodeTextTypeAttrOrFail(
 	ctx *gin.Context,
-	corpusID string,
+	corpus string,
+	attrArg string,
+	tProp string,
 ) (string, bool) {
-	corpus := ctx.Param("corpusId")
-	attr := corp.TextProperty(ctx.Query("attr"))
-	tProp := ctx.Query("textProperty")
+	attr := corp.TextProperty(attrArg)
 	if attr != "" && tProp != "" {
 		uniresp.RespondWithErrorJSON(
 			ctx,
@@ -192,6 +220,16 @@ func TypedOrRespondError[T any](ctx *gin.Context, w rdb.WorkerResult) (T, bool) 
 
 func HandleWorkerError(ctx *gin.Context, result rdb.WorkerResult) bool {
 	if err := result.Value.Err(); err != nil {
+		if opErr, ok := concops.AsOpError(err); ok {
+			// an error related to an operation of a chain - the client
+			// gets also the operation index and an error code
+			status := http.StatusInternalServerError
+			if result.HasUserError {
+				status = http.StatusBadRequest
+			}
+			uniresp.WriteJSONResponseWithStatus(ctx.Writer, status, opErr)
+			return false
+		}
 		if result.HasUserError {
 			uniresp.WriteJSONErrorResponse(
 				ctx.Writer,

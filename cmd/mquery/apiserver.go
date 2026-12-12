@@ -136,8 +136,12 @@ func (api *apiServer) Start(ctx context.Context) {
 
 	engine.GET(
 		"/term-frequency/:corpusId", ceActions.TermFrequency)
+	engine.POST(
+		"/term-frequency/:corpusId", ceActions.TermFrequency)
 
 	engine.GET(
+		"/freqs/:corpusId", ceActions.FreqDistrib)
+	engine.POST(
 		"/freqs/:corpusId", ceActions.FreqDistrib)
 
 	engine.GET(
@@ -154,6 +158,8 @@ func (api *apiServer) Start(ctx context.Context) {
 
 	engine.GET(
 		"/text-types/:corpusId", ceActions.TextTypes)
+	engine.POST(
+		"/text-types/:corpusId", ceActions.TextTypes)
 
 	engine.GET(
 		"/text-types2/:corpusId", ceActions.TextTypesParallel)
@@ -168,6 +174,8 @@ func (api *apiServer) Start(ctx context.Context) {
 		"/word-list/:corpusId", ceActions.WordList)
 
 	engine.GET(
+		"/collocations/:corpusId", ceActions.Collocations)
+	engine.POST(
 		"/collocations/:corpusId", ceActions.Collocations)
 
 	engine.GET(
@@ -184,11 +192,15 @@ func (api *apiServer) Start(ctx context.Context) {
 
 	engine.GET(
 		"/concordance/:corpusId", ceActions.Concordance)
+	engine.POST(
+		"/concordance/:corpusId", ceActions.Concordance)
 
 	engine.GET(
 		"/token-context/:corpusId", ceActions.TokenContext)
 
 	engine.GET(
+		"/sentences/:corpusId", ceActions.Sentences)
+	engine.POST(
 		"/sentences/:corpusId", ceActions.Sentences)
 
 	if api.conf.CorporaSetup.AudioFilesDir != "" {

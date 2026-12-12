@@ -24,9 +24,7 @@ import (
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
-	"strconv"
 
-	"github.com/czcorpus/cnc-gokit/unireq"
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
 )
@@ -35,6 +33,15 @@ const (
 	textTypesInternalMaxResults = 20
 )
 
+// textTypesReq are arguments of the /text-types action
+type textTypesReq struct {
+	concSpecArgs
+	Attr         string `form:"attr" json:"attr"`
+	TextProperty string `form:"textProperty" json:"textProperty"`
+	MaxItems     int    `form:"maxItems" json:"maxItems"`
+	FreqLimit    int    `form:"flimit" json:"flimit"`
+} // @name TextTypesRequest
+
 // TextTypes godoc
 // @Summary      TextTypes
 // @Description  Calculates frequencies of all the values of a requested structural attribute found
@@ -42,7 +49,8 @@ const (
 // @Description  (e.g. all the authors found in &lt;doc.author=\"...\"&gt;)
 // @Produce      json
 // @Param        corpusId path string true "An ID of a corpus to search in"
-// @Param        q query string true "The translated query"
+// @Param        q query string false "The translated query (required unless `ops` is used)"
+// @Param        ops query string false "A JSON-encoded chain of operations defining the concordance (an alternative to `q`); with POST, see TextTypesRequest"
 // @Param        subcorpus query string false "An ID of a subcorpus"
 // @Param        attr query string false "a structural attribute the frequencies will be calculated for (e.g. `doc.pubyear`, `text.author`,...)"
 // @Param        maxItems query int false "maximum result size" default(20)
@@ -51,40 +59,31 @@ const (
 // @Success      200 {object} results.FreqDistribResponse
 // @Router       /text-types/{corpusId} [get]
 func (a *Actions) TextTypes(ctx *gin.Context) {
-	queryProps := a.determineQueryProps(ctx)
+	args := textTypesReq{
+		MaxItems:  textTypesInternalMaxResults,
+		FreqLimit: DefaultFreqLimit,
+	}
+	if !bindArgs(ctx, &args) {
+		return
+	}
+	queryProps := a.determineQueryProps(ctx, args.concSpecArgs)
 	if queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, queryProps.err, queryProps.status)
+		respondWithQueryPropsError(ctx, queryProps)
 		return
 	}
 
-	attr, ok := a.DecodeTextTypeAttrOrFail(ctx, queryProps.corpus)
+	attr, ok := a.DecodeTextTypeAttrOrFail(ctx, queryProps.corpus, args.Attr, args.TextProperty)
 	if !ok {
 		return
 	}
-	flimit := DefaultFreqLimit
-	if ctx.Request.URL.Query().Has("flimit") {
-		var err error
-		flimit, err = strconv.Atoi(ctx.Request.URL.Query().Get("flimit"))
-		if err != nil {
-			uniresp.WriteJSONErrorResponse(
-				ctx.Writer,
-				uniresp.NewActionErrorFrom(err),
-				http.StatusUnprocessableEntity,
-			)
-			return
-		}
-	}
-
-	maxResults, ok := unireq.GetURLIntArgOrFail(ctx, "maxItems", textTypesInternalMaxResults)
-	if !ok {
-		return
-	}
+	flimit := args.FreqLimit
+	maxResults := args.MaxItems
 
 	corpusPath := a.conf.GetRegistryPath(ctx.Param("corpusId"))
 	freqArgs := rdb.FreqDistribArgs{
 		CorpusPath:  corpusPath,
 		SubcPath:    queryProps.savedSubcorpus,
-		Query:       queryProps.query,
+		Ops:         queryProps.ops,
 		Crit:        fmt.Sprintf("%s 0", attr),
 		IsTextTypes: true,
 		FreqLimit:   flimit,

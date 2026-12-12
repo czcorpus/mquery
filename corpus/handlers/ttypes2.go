@@ -22,6 +22,7 @@ package handlers
 import (
 	"fmt"
 	"github.com/czcorpus/mquery/corpus"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
@@ -90,7 +91,7 @@ func (a *Actions) TextTypesParallel(ctx *gin.Context) {
 				Args: rdb.FreqDistribArgs{
 					CorpusPath:  corpusPath,
 					SubcPath:    subc,
-					Query:       q,
+					Ops:         concops.FromQuery(q),
 					Crit:        fmt.Sprintf("%s 0", attr),
 					IsTextTypes: true,
 					FreqLimit:   flimit,

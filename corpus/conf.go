@@ -83,6 +83,10 @@ type CorporaSetup struct {
 	// (see the MQuery-Conc-Cache HTTP header)
 	ConcCache *conccache.Conf `json:"concCache"`
 
+	// MaxConcOps is the max. number of operations in a chain defining
+	// a concordance (`ops` argument); 0 means a default value (20)
+	MaxConcOps int `json:"maxConcOps"`
+
 	autoConfCache     map[string]*MQCorpusSetup
 	autoConfCacheLock sync.Mutex
 }
