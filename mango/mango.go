@@ -26,7 +26,6 @@ import "C"
 import (
 	"errors"
 	"fmt"
-	"github.com/czcorpus/mquery/merror"
 	"strconv"
 	"strings"
 	"unicode"
@@ -35,6 +34,8 @@ import (
 	"github.com/czcorpus/cnc-gokit/collections"
 	"github.com/czcorpus/cnc-gokit/maths"
 	"github.com/czcorpus/mquery-common/concordance"
+	"github.com/czcorpus/mquery/corpus/concops"
+	"github.com/czcorpus/mquery/merror"
 )
 
 var (
@@ -127,16 +128,14 @@ func GetCorpusSize(corpusPath string) (int64, error) {
 	return int64(ans.value), nil
 }
 
-func GetConcSize(corpusPath, subcPath, query string, cache ConcCacheArgs) (GoConcSize, error) {
+func GetConcSize(corpusPath, subcPath string, ops []concops.Op, cache ConcCacheArgs) (GoConcSize, error) {
 	var cs cStrings
 	defer cs.free()
 	ans := C.concordance_size(
-		cs.new(corpusPath), cs.new(subcPath), cs.new(query), cache.toC(&cs))
+		cs.new(corpusPath), cs.new(subcPath), concSpecToC(ops, &cs), cache.toC(&cs))
 	var ret GoConcSize
 	ret.ConcCache = importConcCacheInfo(ans.concCache)
-	if ans.err != nil {
-		err := errors.New(C.GoString(ans.err))
-		defer C.free(unsafe.Pointer(ans.err))
+	if err := importErr(ans.err, ans.errOp, ans.errOpKind); err != nil {
 		return ret, err
 	}
 	ret.CorpusSize = int64(ans.corpusSize)
@@ -160,7 +159,8 @@ func CompileSubcFreqs(corpusPath, subcPath, attr string) error {
 }
 
 func GetConcordance(
-	corpusPath, subcPath, query string,
+	corpusPath, subcPath string,
+	ops []concops.Op,
 	attrs []string,
 	structs []string,
 	refs []string,
@@ -194,7 +194,7 @@ func GetConcordance(
 	ans := C.conc_examples(
 		cs.new(corpusPath),
 		cs.new(subcPath),
-		cs.new(query),
+		concSpecToC(ops, &cs),
 		cs.new(strings.Join(attrs, ",")),
 		cs.new(strings.Join(structs, ",")),
 		cs.new(strings.Join(refs, ",")),
@@ -213,12 +213,11 @@ func GetConcordance(
 	ret.CorpusSize = int(ans.corpusSize)
 	ret.SearchSize = int(ans.searchSize)
 	if ans.err != nil {
-		err := errors.New(C.GoString(ans.err))
-		defer C.free(unsafe.Pointer(ans.err))
 		if ans.errorCode == 1 {
+			C.free(unsafe.Pointer(ans.err))
 			return ret, ErrRowsRangeOutOfConc
 		}
-		return ret, err
+		return ret, importErr(ans.err, ans.errOp, ans.errOpKind)
 
 	} else {
 		defer C.conc_examples_free(ans.value, C.int(ans.size))
@@ -256,7 +255,9 @@ func GetConcordance(
 }
 
 func GetConcordanceWithCollPhrase(
-	corpusPath, subcPath, query, collQuery string,
+	corpusPath, subcPath string,
+	ops []concops.Op,
+	collQuery string,
 	lftCtx, rgtCtx int,
 	attrs []string,
 	structs []string,
@@ -290,7 +291,7 @@ func GetConcordanceWithCollPhrase(
 	ans := C.conc_examples_with_coll_phrase(
 		cs.new(corpusPath),
 		cs.new(subcPath),
-		cs.new(query),
+		concSpecToC(ops, &cs),
 		cs.new(collQuery+";"),
 		cs.new(strconv.Itoa(lftCtx)),
 		cs.new(strconv.Itoa(rgtCtx)),
@@ -312,12 +313,11 @@ func GetConcordanceWithCollPhrase(
 	ret.CorpusSize = int(ans.corpusSize)
 	ret.SearchSize = int(ans.searchSize)
 	if ans.err != nil {
-		err := errors.New(C.GoString(ans.err))
-		defer C.free(unsafe.Pointer(ans.err))
 		if ans.errorCode == 1 {
+			C.free(unsafe.Pointer(ans.err))
 			return ret, ErrRowsRangeOutOfConc
 		}
-		return ret, err
+		return ret, importErr(ans.err, ans.errOp, ans.errOpKind)
 
 	} else {
 		defer C.conc_examples_free(ans.value, C.int(ans.size))
@@ -354,12 +354,12 @@ func GetConcordanceWithCollPhrase(
 	return ret, nil
 }
 
-func CalcFreqDist(corpusID, subcID, query, fcrit string, flimit int, cache ConcCacheArgs) (*Freqs, error) {
+func CalcFreqDist(corpusID, subcID string, ops []concops.Op, fcrit string, flimit int, cache ConcCacheArgs) (*Freqs, error) {
 	var ret Freqs
 	var cs cStrings
 	defer cs.free()
 	ans := C.freq_dist(
-		cs.new(corpusID), cs.new(subcID), cs.new(query), cs.new(fcrit), C.longlong(flimit),
+		cs.new(corpusID), cs.new(subcID), concSpecToC(ops, &cs), cs.new(fcrit), C.longlong(flimit),
 		cache.toC(&cs))
 	ret.ConcCache = importConcCacheInfo(ans.concCache)
 	defer func() { // the 'new' was called before any possible error so we have to do this
@@ -367,9 +367,7 @@ func CalcFreqDist(corpusID, subcID, query, fcrit string, flimit int, cache ConcC
 		C.delete_int_vector(ans.norms)
 		C.delete_str_vector(ans.words)
 	}()
-	if ans.err != nil {
-		err := errors.New(C.GoString(ans.err))
-		defer C.free(unsafe.Pointer(ans.err))
+	if err := importErr(ans.err, ans.errOp, ans.errOpKind); err != nil {
 		return &ret, err
 	}
 	ret.Freqs = IntVectorToSlice(GoVector{ans.freqs})
@@ -492,7 +490,8 @@ func IntVectorToSlice(vector GoVector) []int64 {
 // 'f': 'absolute freq.',
 // 'd': 'logDice'
 func GetCollcations(
-	corpusID, subcID, query string,
+	corpusID, subcID string,
+	ops []concops.Op,
 	attrName string,
 	measure byte,
 	srchRange [2]int,
@@ -504,13 +503,11 @@ func GetCollcations(
 	var cs cStrings
 	defer cs.free()
 	colls := C.collocations(
-		cs.new(corpusID), cs.new(subcID), cs.new(query), cs.new(attrName),
+		cs.new(corpusID), cs.new(subcID), concSpecToC(ops, &cs), cs.new(attrName),
 		C.char(measure), C.char(measure), C.longlong(minCorpFreq), C.longlong(minFreq),
 		C.int(srchRange[0]), C.int(srchRange[1]), C.int(maxItems), cache.toC(&cs))
 	cacheInfo := importConcCacheInfo(colls.concCache)
-	if colls.err != nil {
-		err := errors.New(C.GoString(colls.err))
-		defer C.free(unsafe.Pointer(colls.err))
+	if err := importErr(colls.err, colls.errOp, colls.errOpKind); err != nil {
 		return GoColls{ConcCache: cacheInfo}, err
 	}
 	defer C.coll_examples_free(colls.items, C.int(colls.resultSize))

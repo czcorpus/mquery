@@ -178,10 +178,7 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 
 	corpus1Path := a.conf.GetRegistryPath(collArgs.queryProps.corpus)
 
-	srchAttr := ctx.Request.URL.Query().Get("srchAttr")
-	if srchAttr == "" {
-		srchAttr = CollDefaultAttr
-	}
+	srchAttr := collArgs.srchAttr
 
 	contextWidth, ok := unireq.GetURLIntArgOrFail(ctx, "contextWidth", ConcordanceDefaultWidth)
 	if !ok {
@@ -201,7 +198,7 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 			Func: "collocations",
 			Args: rdb.CollocationsArgs{
 				CorpusPath: corpus1Path,
-				Query:      collArgs.queryProps.query,
+				Ops:        collArgs.queryProps.ops,
 				Attr:       srchAttr,
 				Measure:    collArgs.measure,
 				// Note: see the range below and note that the left context
@@ -238,7 +235,7 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 				Func: "collocations",
 				Args: rdb.CollocationsArgs{
 					CorpusPath: corpus2Path,
-					Query:      collArgs.queryProps.query,
+					Ops:        collArgs.queryProps.ops,
 					Attr:       srchAttr,
 					Measure:    collArgs.measure,
 					// Note: see the range below and note that the left context
@@ -346,7 +343,7 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 						Func: "concordance",
 						Args: rdb.ConcordanceArgs{
 							CorpusPath: corpus1Path,
-							Query:      collArgs.queryProps.query,
+							Ops:        collArgs.queryProps.ops,
 							// note - below, we can 'simple text match ==' as the
 							// inserted value is always an exact value and not a pattern
 							CollQuery:         fmt.Sprintf("[%s==\"%s\"]", srchAttr, escapedWord),

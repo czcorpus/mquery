@@ -56,14 +56,163 @@ static void set_cache_err(ConcCacheInfo &info, const string &msg) {
     info.err = strdup(msg.c_str());
 }
 
+// bounded_rand returns a uniformly distributed random number from [0, n)
+// for n > 0 (rejection sampling - no modulo bias; unlike
+// std::uniform_int_distribution, the result is the same with any standard library)
+static uint64_t bounded_rand(std::mt19937_64 &gen, uint64_t n) {
+    // the largest multiple of n representable in uint64_t is 2^64 - threshold
+    const uint64_t threshold = (0 - n) % n;
+    uint64_t x;
+    do {
+        x = gen();
+    } while (x < threshold);
+    return x % n;
+}
+
 /**
- * open_conc returns a synced concordance for the query - either loaded
- * from a cache file (if cc.path is set, cc.allowLoad is true and the file
- * is a valid finished concordance) or freshly calculated (and possibly stored).
+ * @brief Shuffle concordance lines in a repeatable way - the order depends
+ * only on the seed and the concordance size (on any platform).
+ *
+ * Unlike Concordance::shuffle(), it neither depends on nor changes the global
+ * rand() state (which makes the order differ between requests in a long-running
+ * worker unless a Manatee build with a fixed seed is used). The view is set
+ * via the public set_sorted_view, so any Manatee version can be used.
+ *
+ * @param conc a synced concordance
+ * @param seed
+ */
+static void shuffle_seeded(Concordance* conc, uint64_t seed) {
+    ConcIndex size = conc->size();
+    std::vector<ConcIndex> order(size);
+    for (ConcIndex i = 0; i < size; i++) {
+        order[i] = i;
+    }
+    // Fisher-Yates; std::mt19937_64 is exactly specified by the standard
+    std::mt19937_64 gen(seed);
+    for (ConcIndex i = size - 1; i > 0; i--) {
+        ConcIndex j = bounded_rand(gen, uint64_t(i) + 1);
+        std::swap(order[i], order[j]);
+    }
+    conc->set_sorted_view(order);
+}
+
+/**
+ * ConcOpError is an error related to a concrete operation of a chain
+ */
+class ConcOpError : public std::runtime_error {
+public:
+    // opNum is a 1-based index of the operation
+    int opNum;
+    int kind;
+    ConcOpError(int opNum, int kind, const string &msg)
+        : std::runtime_error(msg), opNum(opNum), kind(kind) {}
+};
+
+/**
+ * set_op_error fills operation error details (if the exception is
+ * related to an operation)
+ */
+static void set_op_error(const std::exception &e, int &errOp, int &errOpKind) {
+    const ConcOpError* opErr = dynamic_cast<const ConcOpError*>(&e);
+    if (opErr != nullptr) {
+        errOp = opErr->opNum;
+        errOpKind = opErr->kind;
+    }
+}
+
+static string str_or_empty(const char* s) {
+    return s != nullptr ? string(s) : string();
+}
+
+/**
+ * apply_op applies a single (non-query) operation to a synced concordance.
+ * The calls are the same as in KonText's legacy backend
+ * (lib/conclib/pyconc.py, PyConc.command_*).
+ */
+static void apply_op(Concordance* conc, const ConcOp &op) {
+    switch (op.type) {
+        case CONC_OP_FILTER: {
+            int collnum = conc->numofcolls() + 1;
+            conc->set_collocation(
+                collnum, str_or_empty(op.q) + ";", op.s1, op.s2, (int)op.num, op.flag2 != 0);
+            conc->delete_pnfilter(collnum, op.flag1 != 0);
+            break;
+        }
+        case CONC_OP_SORT:
+            conc->sort(op.s1);
+            break;
+        case CONC_OP_SAMPLE:
+            // note: reduce_lines seeds rand() by the size so the result is repeatable
+            conc->reduce_lines(std::to_string(op.num).c_str());
+            break;
+        case CONC_OP_SHUFFLE:
+            shuffle_seeded(conc, op.seed);
+            break;
+        case CONC_OP_REMOVE_NESTED:
+            conc->delete_subparts();
+            break;
+        case CONC_OP_FIRST_IN_STRUCT:
+            conc->delete_struct_repeats(op.s1);
+            break;
+        case CONC_OP_SWAP_KWIC_COLL:
+            conc->swap_kwic_coll((int)op.num);
+            break;
+        case CONC_OP_QUERY:
+            throw std::runtime_error("query operation allowed only at the beginning of the chain");
+        default:
+            throw std::runtime_error("unsupported operation type " + std::to_string(op.type));
+    }
+}
+
+/**
+ * try_load_cached loads the first valid cached concordance from cc.loadPaths.
+ * Invalid (corrupted, unfinished) files are removed. Returns nullptr if
+ * nothing can be loaded.
+ */
+static Concordance* try_load_cached(
+    Corpus* corp,
+    const ConcSpec &spec,
+    const ConcCacheArgs &cc,
+    ConcCacheInfo &info
+) {
+    for (int i = 0; i < cc.numLoadPaths; i++) {
+        const char* path = cc.loadPaths[i];
+        int prefixLen = cc.loadPrefixLens[i];
+        if (path == nullptr || *path == '\0' || prefixLen < 1 || prefixLen > spec.numOps) {
+            continue;
+        }
+        try {
+            Concordance* conc = new Concordance(corp, path);
+            if (conc->finished()) {
+                info.loadedOps = prefixLen;
+                return conc;
+            }
+            delete conc;
+            unlink(path);
+            set_cache_err(info, string("unfinished cached concordance removed: ") + path);
+
+        } catch (std::exception &e) {
+            // missing file = regular miss; existing file = corrupted one
+            if (file_exists(path)) {
+                unlink(path);
+                set_cache_err(info, string("invalid cached concordance removed: ") + e.what());
+            }
+        }
+    }
+    return nullptr;
+}
+
+/**
+ * open_conc returns a synced concordance defined by a chain of operations.
+ * The longest cached prefix of the chain (see cc.loadPaths) is loaded
+ * and only the remaining operations are applied. Then the concordance
+ * of the whole chain may be stored (if cc.path is set and the concordance
+ * has not been loaded as a whole).
  *
  * The cache is strictly best-effort: any problem with it (missing file,
  * corrupted file, failed write) is reported via `info` and the concordance
- * is calculated normally. Only errors of the calculation itself are thrown.
+ * is calculated normally. Only errors of the calculation itself are thrown
+ * (as ConcOpError).
  *
  * Notes on concurrent access (see PLAN-conc-cache.md):
  * - Manatee reads the whole file in the constructor, so a concurrent
@@ -71,47 +220,68 @@ static void set_cache_err(ConcCacheInfo &info, const string &msg) {
  * - New files are written to cc.tmpPath and atomically renamed to cc.path,
  *   so readers never see partial files.
  *
- * The returned concordance is the "base" one - callers may modify it
- * afterwards (shuffle, collocation filter,...) as it has been already stored.
+ * Callers may modify the returned concordance afterwards (shuffle,
+ * collocation filter,...) as it has been already stored.
  */
 static Concordance* open_conc(
     Corpus* corp, // corpus or subcorpus (filter_query is virtual)
-    const char* query,
+    const ConcSpec &spec,
     const ConcCacheArgs &cc,
     ConcCacheInfo &info
 ) {
     info.status = CONC_CACHE_NONE;
     info.err = nullptr;
-    const bool useCache = cc.path != nullptr && *cc.path != '\0';
-
-    if (useCache && cc.allowLoad) {
+    info.loadedOps = 0;
+    if (spec.numOps < 1 || spec.ops == nullptr || spec.ops[0].type != CONC_OP_QUERY) {
+        throw ConcOpError(1, CONC_OP_ERR_GENERAL, "the chain must start with a query");
+    }
+    const ConcOp &queryOp = spec.ops[0];
+    // the default attribute affects also subsequent filter queries,
+    // so it must be set even if the query itself is loaded from the cache
+    if (queryOp.s1 != nullptr && *queryOp.s1 != '\0') {
         try {
-            Concordance* conc = new Concordance(corp, cc.path);
-            if (conc->finished()) {
-                info.status = CONC_CACHE_HIT;
-                return conc;
-            }
-            delete conc;
-            unlink(cc.path);
-            set_cache_err(info, string("unfinished cached concordance removed: ") + cc.path);
+            corp->set_default_attr(queryOp.s1);
 
         } catch (std::exception &e) {
-            // missing file = regular miss; existing file = corrupted one
-            if (file_exists(cc.path)) {
-                unlink(cc.path);
-                set_cache_err(info, string("invalid cached concordance removed: ") + e.what());
-            }
+            throw ConcOpError(1, CONC_OP_ERR_GENERAL, e.what());
         }
     }
 
-    Concordance* conc = new Concordance(corp, corp->filter_query(eval_cqpquery(query, corp)));
-    try {
-        conc->sync();
-
-    } catch (...) {
-        delete conc;
-        throw;
+    Concordance* conc = try_load_cached(corp, spec, cc, info);
+    if (conc != nullptr && info.loadedOps == spec.numOps) {
+        info.status = CONC_CACHE_HIT;
+        return conc;
     }
+    if (conc == nullptr) {
+        try {
+            conc = new Concordance(
+                corp, corp->filter_query(eval_cqpquery(str_or_empty(queryOp.q).c_str(), corp)));
+            conc->sync();
+
+        } catch (EvalQueryException &e) {
+            delete conc;
+            throw ConcOpError(1, CONC_OP_ERR_CQL, e.what());
+
+        } catch (std::exception &e) {
+            delete conc;
+            throw ConcOpError(1, CONC_OP_ERR_GENERAL, e.what());
+        }
+    }
+    for (int i = std::max(info.loadedOps, 1); i < spec.numOps; i++) {
+        try {
+            apply_op(conc, spec.ops[i]);
+
+        } catch (EvalQueryException &e) {
+            delete conc;
+            throw ConcOpError(i + 1, CONC_OP_ERR_CQL, e.what());
+
+        } catch (std::exception &e) {
+            delete conc;
+            throw ConcOpError(i + 1, CONC_OP_ERR_GENERAL, e.what());
+        }
+    }
+
+    const bool useCache = cc.path != nullptr && *cc.path != '\0';
     if (!useCache) {
         return conc;
     }
@@ -214,7 +384,7 @@ CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop) {
     }
 }
 
-ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, const char* query, ConcCacheArgs cc) {
+ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, ConcSpec spec, ConcCacheArgs cc) {
     string cPath(corpusPath);
     ConcSizeRetVal ans;
     ans.err = nullptr;
@@ -224,6 +394,9 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, co
     ans.arf = 0.0;
     ans.concCache.status = CONC_CACHE_NONE;
     ans.concCache.err = nullptr;
+    ans.concCache.loadedOps = 0;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
     Corpus* corp = nullptr;
     SubCorpus* subc = nullptr;
     Concordance* conc = nullptr;
@@ -236,12 +409,13 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, co
             subc = new SubCorpus(corp, subcPath);
             ans.searchSize = subc->search_size();
         }
-        conc = open_conc(subc != nullptr ? subc : corp, query, cc, ans.concCache);
+        conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ans.concCache);
         ans.value = conc->size();
         ans.arf = conc->compute_ARF();
 
     } catch (std::exception &e) {
         ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
     }
 
     delete conc;
@@ -274,11 +448,12 @@ CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath
     return ans;
 }
 
-FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* query, const char* fcrit, PosInt flimit, ConcCacheArgs cc) {
+FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spec, const char* fcrit, PosInt flimit, ConcCacheArgs cc) {
     string cPath(corpusPath);
     ConcCacheInfo ccInfo;
     ccInfo.status = CONC_CACHE_NONE;
     ccInfo.err = nullptr;
+    ccInfo.loadedOps = 0;
     Corpus* corp = nullptr;
     Concordance* conc = nullptr;
     SubCorpus* subc = nullptr;
@@ -299,14 +474,14 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* 
 
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
-            conc = open_conc(subc, query, cc, ccInfo);
+            conc = open_conc(subc, spec, cc, ccInfo);
             subc->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
             concSize = conc->size();
             corpSize = corp->size();
             searchSize = subc->search_size();
 
         } else {
-            conc = open_conc(corp, query, cc, ccInfo);
+            conc = open_conc(corp, spec, cc, ccInfo);
             corp->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
             concSize = conc->size();
             corpSize = corp->size();
@@ -344,48 +519,9 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, const char* 
             strdup(e.what()),
             ccInfo
         };
+        set_op_error(e, ans.errOp, ans.errOpKind);
         return ans;
     }
-}
-
-// bounded_rand returns a uniformly distributed random number from [0, n)
-// for n > 0 (rejection sampling - no modulo bias; unlike
-// std::uniform_int_distribution, the result is the same with any standard library)
-static uint64_t bounded_rand(std::mt19937_64 &gen, uint64_t n) {
-    // the largest multiple of n representable in uint64_t is 2^64 - threshold
-    const uint64_t threshold = (0 - n) % n;
-    uint64_t x;
-    do {
-        x = gen();
-    } while (x < threshold);
-    return x % n;
-}
-
-/**
- * @brief Shuffle concordance lines in a repeatable way - the order depends
- * only on the seed and the concordance size (on any platform).
- *
- * Unlike Concordance::shuffle(), it neither depends on nor changes the global
- * rand() state (which makes the order differ between requests in a long-running
- * worker unless a Manatee build with a fixed seed is used). The view is set
- * via the public set_sorted_view, so any Manatee version can be used.
- *
- * @param conc a synced concordance
- * @param seed
- */
-static void shuffle_seeded(Concordance* conc, uint64_t seed) {
-    ConcIndex size = conc->size();
-    std::vector<ConcIndex> order(size);
-    for (ConcIndex i = 0; i < size; i++) {
-        order[i] = i;
-    }
-    // Fisher-Yates; std::mt19937_64 is exactly specified by the standard
-    std::mt19937_64 gen(seed);
-    for (ConcIndex i = size - 1; i > 0; i--) {
-        ConcIndex j = bounded_rand(gen, uint64_t(i) + 1);
-        std::swap(order[i], order[j]);
-    }
-    conc->set_sorted_view(order);
 }
 
 /**
@@ -485,7 +621,7 @@ char** process_kwic_lines(
  * @brief Based on provided query, return at most `limit` sentences matching the query.
  *
  * @param corpusPath
- * @param query
+ * @param spec concordance definition (a chain of operations)
  * @param attrs Positional attributes (comma-separated) to be attached to returned tokens
  * @param limit
  * @return KWICRowsRetval
@@ -493,7 +629,7 @@ char** process_kwic_lines(
 KWICRowsRetval conc_examples(
     const char* corpusPath,
     const char* subcPath,
-    const char* query,
+    ConcSpec spec,
     const char* attrs,
     const char* structs,
     const char* refs,
@@ -512,6 +648,7 @@ KWICRowsRetval conc_examples(
     ConcCacheInfo ccInfo;
     ccInfo.status = CONC_CACHE_NONE;
     ccInfo.err = nullptr;
+    ccInfo.loadedOps = 0;
     SubCorpus* subc = nullptr;
     Corpus* alignedCorp = nullptr;
     char** lines = nullptr;
@@ -525,7 +662,7 @@ KWICRowsRetval conc_examples(
             subc = new SubCorpus(corp, subcPath);
             searchSize = subc->search_size();
         }
-        conc = open_conc(subc != nullptr ? subc : corp, query, cc, ccInfo);
+        conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ccInfo);
         if (conc->size() == 0 && fromLine == 0) {
             KWICRowsRetval ans {
                 nullptr,
@@ -651,6 +788,7 @@ KWICRowsRetval conc_examples(
             0
         };
         ans.concCache = ccInfo;
+        set_op_error(e, ans.errOp, ans.errOpKind);
         return ans;
     }
 }
@@ -658,7 +796,7 @@ KWICRowsRetval conc_examples(
 KWICRowsRetval conc_examples_with_coll_phrase(
     const char* corpusPath,
     const char* subcPath,
-    const char* query,
+    ConcSpec spec,
     const char* collQuery,
     const char* lctx,
     const char* rctx,
@@ -680,6 +818,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
         ConcCacheInfo ccInfo;
         ccInfo.status = CONC_CACHE_NONE;
         ccInfo.err = nullptr;
+        ccInfo.loadedOps = 0;
         SubCorpus* subc = nullptr;
         KWICLines* kl = nullptr;
         char** lines = nullptr;
@@ -692,7 +831,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
                 subc = new SubCorpus(corp, subcPath);
                 searchSize = subc->search_size();
             }
-            conc = open_conc(subc != nullptr ? subc : corp, query, cc, ccInfo);
+            conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ccInfo);
 
             // collocation - must be applied before any size checks
             // as the filter removes lines without the collocation
@@ -836,6 +975,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
                 0
             };
             ans.concCache = ccInfo;
+            set_op_error(e, ans.errOp, ans.errOpKind);
             return ans;
         }
     }
@@ -1007,7 +1147,7 @@ PosInt int_vector_get_size(MVector v) {
 CollsRetVal collocations(
     const char* corpusPath,
     const char* subcPath,
-    const char* query,
+    ConcSpec spec,
     const char * attrName,
     char collFn,
     char sortFunCode,
@@ -1022,6 +1162,9 @@ CollsRetVal collocations(
     ans.err = nullptr;
     ans.concCache.status = CONC_CACHE_NONE;
     ans.concCache.err = nullptr;
+    ans.concCache.loadedOps = 0;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
     ans.items = nullptr;
     ans.resultSize = 0;
     string cPath(corpusPath);
@@ -1037,7 +1180,7 @@ CollsRetVal collocations(
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
         }
-        conc = open_conc(subc != nullptr ? subc : corp, query, cc, ans.concCache);
+        conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ans.concCache);
         ans.corpusSize = corp->size();
         ans.concSize = conc->size();
         ans.searchSize = subc != nullptr ? subc->search_size() : corp->size();
@@ -1057,6 +1200,7 @@ CollsRetVal collocations(
         ans.items = items;
     } catch (std::exception &e) {
         ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
         if (items != nullptr) {
             coll_examples_free(items, ans.resultSize);
         }

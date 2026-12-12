@@ -19,9 +19,11 @@
 package worker
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/czcorpus/mquery/corpus/conccache"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/mango"
 	"github.com/rs/zerolog/log"
 )
@@ -43,13 +45,14 @@ type concCacheUsage struct {
 // a concordance. Cache problems never cause the job to fail - in such
 // case the concordance is just calculated without the cache.
 func (w *Worker) prepareConcCache(
-	corpusPath, subcPath, query string,
+	corpusPath, subcPath string,
+	ops []concops.Op,
 	ttl time.Duration,
 ) (concCacheUsage, mango.ConcCacheArgs) {
 	if !w.concCache.Enabled() {
 		return concCacheUsage{}, mango.ConcCacheArgs{}
 	}
-	req, err := w.concCache.Prepare(corpusPath, subcPath, query, ttl)
+	req, err := w.concCache.Prepare(corpusPath, subcPath, ops, ttl)
 	if err != nil {
 		log.Warn().
 			Err(err).
@@ -57,10 +60,14 @@ func (w *Worker) prepareConcCache(
 			Msg("failed to prepare concordance cache, continuing without it")
 		return concCacheUsage{prepareFailed: true}, mango.ConcCacheArgs{}
 	}
+	load := make([]mango.ConcCacheLoadPath, len(req.Load))
+	for i, item := range req.Load {
+		load[i] = mango.ConcCacheLoadPath{Path: item.Path, PrefixLen: item.PrefixLen}
+	}
 	return concCacheUsage{req: req}, mango.ConcCacheArgs{
 		Path:         req.Path,
 		TmpPath:      req.TmpPath,
-		AllowLoad:    req.AllowLoad,
+		Load:         load,
 		MaxStoreSize: req.MaxStoreSize,
 		StoreExpiry:  req.StoreExpiry,
 	}
@@ -84,9 +91,6 @@ func (w *Worker) finishConcCache(usage concCacheUsage, info mango.ConcCacheInfo)
 		status = conccache.StatusNone
 	case mango.ConcCacheHit:
 		status = conccache.StatusHit
-		if err := w.concCache.OnHit(usage.req); err != nil {
-			log.Warn().Err(err).Str("path", usage.req.Path).Send()
-		}
 	case mango.ConcCacheMiss:
 		status = conccache.StatusMiss
 	case mango.ConcCacheStored:
@@ -100,11 +104,21 @@ func (w *Worker) finishConcCache(usage concCacheUsage, info mango.ConcCacheInfo)
 	default:
 		log.Error().Int("status", int(info.Status)).Msg("unknown concordance cache status")
 	}
+	if info.LoadedOps > 0 {
+		if err := w.concCache.OnHit(usage.req, info.LoadedOps); err != nil {
+			log.Warn().Err(err).Str("path", usage.req.Path).Send()
+		}
+	}
+	ans := string(status)
+	if status != conccache.StatusNone && status != conccache.StatusHit && info.LoadedOps > 0 {
+		// a prefix of the chain has been loaded
+		ans += fmt.Sprintf("; prefix-hit=%d", info.LoadedOps)
+	}
 	if status != conccache.StatusNone {
 		log.Debug().
 			Str("path", usage.req.Path).
-			Str("status", string(status)).
+			Str("status", ans).
 			Msg("concordance cache")
 	}
-	return string(status)
+	return ans
 }

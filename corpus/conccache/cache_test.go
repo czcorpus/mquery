@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -92,13 +93,13 @@ func testEnv(t *testing.T) (*Cache, string, string) {
 func TestDisabledCache(t *testing.T) {
 	var nilCache *Cache
 	assert.False(t, nilCache.Enabled())
-	req, err := nilCache.Prepare("/x", "", "[]", time.Minute)
+	req, err := nilCache.Prepare("/x", "", concops.FromQuery("[]"), time.Minute)
 	assert.NoError(t, err)
 	assert.Equal(t, "", req.Path)
 
 	c := NewCache(&Conf{}, nil)
 	assert.False(t, c.Enabled())
-	req, err = c.Prepare("/x", "", "[]", time.Minute)
+	req, err = c.Prepare("/x", "", concops.FromQuery("[]"), time.Minute)
 	assert.NoError(t, err)
 	assert.Equal(t, "", req.Path)
 	stats, err := c.Sweep(time.Now())
@@ -110,17 +111,17 @@ func TestPrepare(t *testing.T) {
 	cache, regPath, _ := testEnv(t)
 
 	// no TTL => load only
-	req, err := cache.Prepare(regPath, "", "[]", 0)
+	req, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(req.Path, filepath.Join(cache.conf.Dir, "testcorp")+"/"))
 	assert.True(t, strings.HasSuffix(req.Path, ".conc"))
-	assert.True(t, req.AllowLoad)
+	assert.Empty(t, req.Load) // no file yet
 	assert.Equal(t, int64(-1), req.MaxStoreSize)
 	assert.Equal(t, "", req.TmpPath)
 	assert.DirExists(t, filepath.Dir(req.Path))
 
 	// TTL => store
-	req2, err := cache.Prepare(regPath, "", "[]", time.Minute)
+	req2, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), time.Minute)
 	require.NoError(t, err)
 	assert.Equal(t, req.Path, req2.Path)
 	assert.Equal(t, cache.conf.MaxConcSize, req2.MaxStoreSize)
@@ -128,12 +129,12 @@ func TestPrepare(t *testing.T) {
 	assert.WithinDuration(t, time.Now().Add(time.Minute), req2.StoreExpiry, 5*time.Second)
 
 	// tmp paths are unique
-	req3, err := cache.Prepare(regPath, "", "[]", time.Minute)
+	req3, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), time.Minute)
 	require.NoError(t, err)
 	assert.NotEqual(t, req2.TmpPath, req3.TmpPath)
 
 	// different query => different file
-	req4, err := cache.Prepare(regPath, "", `[word="x"]`, 0)
+	req4, err := cache.Prepare(regPath, "", concops.FromQuery(`[word="x"]`), 0)
 	require.NoError(t, err)
 	assert.NotEqual(t, req.Path, req4.Path)
 
@@ -141,41 +142,41 @@ func TestPrepare(t *testing.T) {
 	require.NoError(t, os.WriteFile(req.Path, []byte("x"), 0644))
 	past := time.Now().Add(-time.Minute)
 	require.NoError(t, os.Chtimes(req.Path, past, past))
-	req5, err := cache.Prepare(regPath, "", "[]", 0)
+	req5, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
-	assert.False(t, req5.AllowLoad)
+	assert.Empty(t, req5.Load)
 
 	// valid file => loadable
 	future := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(req.Path, future, future))
-	req6, err := cache.Prepare(regPath, "", "[]", 0)
+	req6, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
-	assert.True(t, req6.AllowLoad)
+	assert.Equal(t, []LoadCandidate{{Path: req.Path, PrefixLen: 1}}, req6.Load)
 }
 
 func TestPrepareSubcorpus(t *testing.T) {
 	cache, regPath, _ := testEnv(t)
 	subcPath := filepath.Join(t.TempDir(), "sub.subc")
 	require.NoError(t, os.WriteFile(subcPath, []byte("abc"), 0644))
-	req1, err := cache.Prepare(regPath, "", "[]", 0)
+	req1, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
-	req2, err := cache.Prepare(regPath, subcPath, "[]", 0)
+	req2, err := cache.Prepare(regPath, subcPath, concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
 	assert.NotEqual(t, req1.Path, req2.Path)
 
 	// a re-created subcorpus must not use old concordances
 	require.NoError(t, os.WriteFile(subcPath, []byte("abcdef"), 0644))
-	req3, err := cache.Prepare(regPath, subcPath, "[]", 0)
+	req3, err := cache.Prepare(regPath, subcPath, concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
 	assert.NotEqual(t, req2.Path, req3.Path)
 
-	_, err = cache.Prepare(regPath, "/non/existing.subc", "[]", 0)
+	_, err = cache.Prepare(regPath, "/non/existing.subc", concops.FromQuery("[]"), 0)
 	assert.Error(t, err)
 }
 
 func TestCorpusVersionChanges(t *testing.T) {
 	cache, regPath, dataDir := testEnv(t)
-	req1, err := cache.Prepare(regPath, "", "[]", 0)
+	req1, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
 
 	// recompiled corpus (new file) - after the recheck interval
@@ -187,36 +188,38 @@ func TestCorpusVersionChanges(t *testing.T) {
 		cache.versions[k] = v
 	}
 	cache.mu.Unlock()
-	req2, err := cache.Prepare(regPath, "", "[]", 0)
+	req2, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
 	assert.NotEqual(t, req1.Path, req2.Path)
 }
 
 func TestOnHitExtendsExpiry(t *testing.T) {
 	cache, regPath, _ := testEnv(t)
-	req, err := cache.Prepare(regPath, "", "[]", 10*time.Minute)
+	req, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 10*time.Minute)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(req.Path, []byte("x"), 0644))
 	soon := time.Now().Add(time.Minute)
 	require.NoError(t, os.Chtimes(req.Path, soon, soon))
+	req, err = cache.Prepare(regPath, "", concops.FromQuery("[]"), 10*time.Minute)
+	require.NoError(t, err)
 
-	require.NoError(t, cache.OnHit(req))
+	require.NoError(t, cache.OnHit(req, 1))
 	info, err := os.Stat(req.Path)
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now().Add(10*time.Minute), info.ModTime(), 5*time.Second)
 
 	// a shorter TTL must not shorten the expiry
-	reqShort, err := cache.Prepare(regPath, "", "[]", time.Minute)
+	reqShort, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), time.Minute)
 	require.NoError(t, err)
-	require.NoError(t, cache.OnHit(reqShort))
+	require.NoError(t, cache.OnHit(reqShort, 1))
 	info2, err := os.Stat(req.Path)
 	require.NoError(t, err)
 	assert.Equal(t, info.ModTime(), info2.ModTime())
 
 	// no TTL => no change
-	reqNoTTL, err := cache.Prepare(regPath, "", "[]", 0)
+	reqNoTTL, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
 	require.NoError(t, err)
-	require.NoError(t, cache.OnHit(reqNoTTL))
+	require.NoError(t, cache.OnHit(reqNoTTL, 1))
 	info3, err := os.Stat(req.Path)
 	require.NoError(t, err)
 	assert.Equal(t, info.ModTime(), info3.ModTime())
@@ -338,4 +341,41 @@ func TestSweepIfDueInterval(t *testing.T) {
 	_, swept, err = cache.SweepIfDue(now.Add(cache.conf.SweepInterval()))
 	require.NoError(t, err)
 	assert.True(t, swept, "sweep must run after interval passes")
+}
+
+func TestPreparePrefixes(t *testing.T) {
+	cache, regPath, _ := testEnv(t)
+	positive := true
+	ops := []concops.Op{
+		{Op: concops.OpQuery, Q: "[]"},
+		{Op: concops.OpFilter, Positive: &positive, Q: `[word="x"]`, From: "-1", To: "1"},
+		{Op: concops.OpSample, Size: 10},
+	}
+	reqBase, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
+	require.NoError(t, err)
+	req2, err := cache.Prepare(regPath, "", ops[:2], 0)
+	require.NoError(t, err)
+	req3, err := cache.Prepare(regPath, "", ops, time.Minute)
+	require.NoError(t, err)
+	assert.NotEqual(t, reqBase.Path, req2.Path)
+	assert.NotEqual(t, req2.Path, req3.Path)
+	assert.Empty(t, req3.Load)
+
+	future := time.Now().Add(time.Minute)
+	writeCacheFile(t, reqBase.Path, 1, future)
+	writeCacheFile(t, req2.Path, 1, future)
+	req3, err = cache.Prepare(regPath, "", ops, time.Minute)
+	require.NoError(t, err)
+	assert.Equal(
+		t,
+		[]LoadCandidate{{Path: req2.Path, PrefixLen: 2}, {Path: reqBase.Path, PrefixLen: 1}},
+		req3.Load,
+	)
+
+	// the hit file gets extended
+	require.NoError(t, cache.OnHit(req3, 2))
+	info, err := os.Stat(req2.Path)
+	require.NoError(t, err)
+	assert.WithinDuration(t, future, info.ModTime(), 5*time.Second)
+	require.NoError(t, cache.OnHit(req3, 3)) // not among candidates => noop
 }

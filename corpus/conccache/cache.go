@@ -28,13 +28,19 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/czcorpus/mquery/corpus/concops"
 )
 
 const (
 	keyFormatVersion       = "1"
 	versionRecheckInterval = 30 * time.Second
 	fileSuffix             = ".conc"
-	tmpInfix               = ".conc.tmp."
+
+	// MaxPrefixProbes is the max. number of cached prefixes of a chain
+	// of operations tested when looking for a cached concordance
+	MaxPrefixProbes = 8
+	tmpInfix        = ".conc.tmp."
 )
 
 // Key returns an identifier of a concordance determined by a corpus,
@@ -84,13 +90,24 @@ func (c *Cache) Enabled() bool {
 	return c != nil && c.conf.Enabled()
 }
 
+// LoadCandidate is an existing, unexpired cache file representing
+// the first PrefixLen operations of a chain
+type LoadCandidate struct {
+	Path      string
+	PrefixLen int
+}
+
 // Request describes how a single concordance calculation
 // should use the cache.
 type Request struct {
-	// Path is the cache file path; empty means "cache not used"
-	Path         string
-	TmpPath      string
-	AllowLoad    bool
+	// Path is the cache file path of the whole chain (a new concordance
+	// is stored there); empty means "cache not used"
+	Path    string
+	TmpPath string
+
+	// Load lists cache files to try to load, the longest prefix
+	// of the chain first
+	Load         []LoadCandidate
 	MaxStoreSize int64
 	StoreExpiry  time.Time
 	ttl          time.Duration
@@ -158,12 +175,15 @@ func (c *Cache) CorpusDir(corpusPath string) string {
 	return filepath.Join(c.conf.Dir, filepath.Base(corpusPath))
 }
 
-// Prepare creates a cache request for a concordance calculation.
+// Prepare creates a cache request for calculation of a concordance
+// defined by a chain of operations. Existing unexpired files of the chain's
+// prefixes (incl. the whole chain) are offered for loading (at most
+// MaxPrefixProbes of them).
 // A zero TTL means "use an existing file but do not store a new one".
 // In case of an error, the returned Request disables the cache
 // (the calculation can and should continue).
-func (c *Cache) Prepare(corpusPath, subcPath, query string, ttl time.Duration) (Request, error) {
-	if !c.Enabled() {
+func (c *Cache) Prepare(corpusPath, subcPath string, ops []concops.Op, ttl time.Duration) (Request, error) {
+	if !c.Enabled() || len(ops) == 0 {
 		return Request{}, nil
 	}
 	now := time.Now()
@@ -179,19 +199,28 @@ func (c *Cache) Prepare(corpusPath, subcPath, query string, ttl time.Duration) (
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return Request{}, fmt.Errorf("failed to create concordance cache dir: %w", err)
 	}
-	ver := sha1.Sum([]byte(cVer + "|" + sVer))
-	path := filepath.Join(
-		dir,
-		Key(corpusPath, subcPath, query)+"-"+hex.EncodeToString(ver[:])[:12]+fileSuffix,
-	)
+	verSum := sha1.Sum([]byte(cVer + "|" + sVer))
+	ver := hex.EncodeToString(verSum[:])[:12]
+	mkPath := func(cacheQuery string) string {
+		return filepath.Join(dir, Key(corpusPath, subcPath, cacheQuery)+"-"+ver+fileSuffix)
+	}
+
 	ans := Request{
-		Path:         path,
-		AllowLoad:    true,
+		Path:         mkPath(concops.CacheQuery(ops)),
 		MaxStoreSize: -1,
 		ttl:          ttl,
 	}
-	if info, err := os.Stat(path); err == nil && info.ModTime().Before(now) {
-		ans.AllowLoad = false // expired, not removed yet
+	prefixQueries := concops.PrefixCacheQueries(ops, MaxPrefixProbes)
+	for i, cq := range prefixQueries {
+		prefixLen := len(ops) - i
+		if i == len(prefixQueries)-1 {
+			prefixLen = 1 // the base query is always the last one
+		}
+		path := mkPath(cq)
+		if info, err := os.Stat(path); err == nil && !info.ModTime().Before(now) {
+			// note: an expired file may still exist (until the next sweep)
+			ans.Load = append(ans.Load, LoadCandidate{Path: path, PrefixLen: prefixLen})
+		}
 	}
 	if ttl > 0 {
 		ans.MaxStoreSize = c.conf.MaxConcSize
@@ -200,18 +229,24 @@ func (c *Cache) Prepare(corpusPath, subcPath, query string, ttl time.Duration) (
 		if _, err := rand.Read(rnd); err != nil {
 			return Request{}, fmt.Errorf("failed to generate tmp file name: %w", err)
 		}
-		ans.TmpPath = fmt.Sprintf("%s.tmp.%d.%s", path, os.Getpid(), hex.EncodeToString(rnd))
+		ans.TmpPath = fmt.Sprintf("%s.tmp.%d.%s", ans.Path, os.Getpid(), hex.EncodeToString(rnd))
 	}
 	return ans, nil
 }
 
-// OnHit should be called once a cached file was used. In case the request
+// OnHit should be called once a cached file was used (loadedOps is the
+// number of operations the loaded file represents). In case the request
 // specified a TTL, the expiration of the file is extended (if needed).
-func (c *Cache) OnHit(req Request) error {
-	if req.ttl <= 0 || req.Path == "" {
+func (c *Cache) OnHit(req Request, loadedOps int) error {
+	if req.ttl <= 0 {
 		return nil
 	}
-	return extendExpiry(req.Path, time.Now().Add(req.ttl))
+	for _, item := range req.Load {
+		if item.PrefixLen == loadedOps {
+			return extendExpiry(item.Path, time.Now().Add(req.ttl))
+		}
+	}
+	return nil
 }
 
 // extendExpiry sets the file's mtime (= expiration) to `expiry`

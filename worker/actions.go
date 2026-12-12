@@ -20,6 +20,7 @@ package worker
 
 import (
 	"fmt"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/corpus/infoload"
 	"github.com/czcorpus/mquery/mango"
 	"github.com/czcorpus/mquery/merror"
@@ -73,9 +74,9 @@ func (w *Worker) freqDistrib(args rdb.FreqDistribArgs) results.FreqDistrib {
 		return ans
 	}
 	ccUsage, ccArgs := w.prepareConcCache(
-		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
+		args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
 	freqs, err := mango.CalcFreqDist(
-		args.CorpusPath, args.SubcPath, args.Query, args.Crit, args.FreqLimit, ccArgs)
+		args.CorpusPath, args.SubcPath, args.Ops, args.Crit, args.FreqLimit, ccArgs)
 	ans.ConcCacheStatus = w.finishConcCache(ccUsage, freqs.ConcCache)
 	if err != nil {
 		ans.Error = err
@@ -121,11 +122,11 @@ func (w *Worker) collocations(args rdb.CollocationsArgs) results.Collocations {
 		return ans
 	}
 	ccUsage, ccArgs := w.prepareConcCache(
-		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
+		args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
 	colls, err := mango.GetCollcations(
 		args.CorpusPath,
 		args.SubcPath,
-		args.Query,
+		args.Ops,
 		args.Attr,
 		msr,
 		args.SrchRange,
@@ -159,8 +160,8 @@ func (w *Worker) collocations(args rdb.CollocationsArgs) results.Collocations {
 func (w *Worker) concSize(args rdb.ConcordanceArgs) results.ConcSize {
 	var ans results.ConcSize
 	ccUsage, ccArgs := w.prepareConcCache(
-		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
-	concSizeInfo, err := mango.GetConcSize(args.CorpusPath, args.SubcPath, args.Query, ccArgs)
+		args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
+	concSizeInfo, err := mango.GetConcSize(args.CorpusPath, args.SubcPath, args.Ops, ccArgs)
 	ans.ConcCacheStatus = w.finishConcCache(ccUsage, concSizeInfo.ConcCache)
 	if err != nil {
 		ans.Error = err
@@ -186,13 +187,13 @@ func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
 	var concEx mango.GoConcordance
 	var err error
 	ccUsage, ccArgs := w.prepareConcCache(
-		args.CorpusPath, args.SubcPath, args.Query, args.ConcCacheTTL)
+		args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
 
 	if args.CollQuery != "" {
 		concEx, err = mango.GetConcordanceWithCollPhrase(
 			args.CorpusPath,
 			args.SubcPath,
-			args.Query,
+			args.Ops,
 			args.CollQuery,
 			args.CollLftCtx,
 			args.CollRgtCtx,
@@ -212,7 +213,7 @@ func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
 		concEx, err = mango.GetConcordance(
 			args.CorpusPath,
 			args.SubcPath,
-			args.Query,
+			args.Ops,
 			args.Attrs,
 			args.ShowStructs,
 			args.ShowRefs,
@@ -228,6 +229,10 @@ func (w *Worker) concordance(args rdb.ConcordanceArgs) results.Concordance {
 	ans.ConcCacheStatus = w.finishConcCache(ccUsage, concEx.ConcCache)
 	if err == mango.ErrRowsRangeOutOfConc {
 		ans.Error = merror.InputError{Msg: "invalid rows range"}
+
+	} else if opErr, ok := concops.AsOpError(err); ok {
+		ans.Error = opErr
+		return ans
 
 	} else if err != nil {
 		ans.Error = merror.InternalError{Msg: fmt.Sprintf("query %s: %s", args.AsDescription(), err.Error())}

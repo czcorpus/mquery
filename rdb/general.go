@@ -20,6 +20,7 @@ package rdb
 
 import (
 	"encoding/json"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/merror"
 	"math"
 	"strings"
@@ -75,10 +76,18 @@ func NormRound(val float64) float64 {
 // (AttrNotFound). The latter counts only along with a position in the query,
 // as Manatee reports also an attribute missing due to a corpus misconfiguration
 // as AttrNotFound, which is a system error.
+//
+// Errors of operations of a chain following the base query are considered
+// user errors too, as they are caused by the operation arguments.
 func IsUserError(err error) bool {
-	switch err.(type) {
+	switch tErr := err.(type) {
 	case *merror.InputError, merror.InputError:
 		return true
+	case *concops.OpError:
+		if tErr.Code == concops.ErrCodeCQLSyntaxError || tErr.Code == concops.ErrCodeInvalidOp ||
+			tErr.Index > 0 {
+			return true
+		}
 	}
 	msg := strings.ToLower(err.Error())
 	if strings.Contains(msg, "syntax error,") {

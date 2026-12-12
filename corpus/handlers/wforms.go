@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/czcorpus/mquery/corpus"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
@@ -58,7 +59,7 @@ func (a *Actions) findLemmas(corpusID string, word, pos string, exportSublemmas 
 			Func: "freqDistrib",
 			Args: rdb.FreqDistribArgs{
 				CorpusPath: corpusPath,
-				Query:      "[" + q + "]",
+				Ops:        concops.FromQuery("[" + q + "]"),
 				Crit:       crit,
 				FreqLimit:  1,
 				MaxItems:   500,
@@ -111,7 +112,7 @@ func (a *Actions) findWordForms(corpusID string, lemma *lemmaItem, caseSensitive
 			Func: "freqDistrib",
 			Args: rdb.FreqDistribArgs{
 				CorpusPath: corpusPath,
-				Query:      "[" + q + "]",
+				Ops:        concops.FromQuery("[" + q + "]"),
 				Crit:       crit,
 				FreqLimit:  1,
 				MaxItems:   MaxWordFormResultItems,

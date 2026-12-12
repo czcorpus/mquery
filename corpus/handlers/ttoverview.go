@@ -96,9 +96,9 @@ func newTtOverviewResult() *ttOverviewResult {
 // @Success      200 {object} ttOverviewResponse
 // @Router       /text-types-overview/{corpusId} [get]
 func (a *Actions) TextTypesOverview(ctx *gin.Context) {
-	queryProps := a.determineQueryProps(ctx)
+	queryProps := a.determineQueryProps(ctx, specFromURL(ctx))
 	if queryProps.hasError() {
-		uniresp.RespondWithErrorJSON(ctx, queryProps.err, queryProps.status)
+		respondWithQueryPropsError(ctx, queryProps)
 		return
 	}
 	cConf := a.conf.GetCorp(queryProps.corpus)
@@ -138,7 +138,7 @@ func (a *Actions) TextTypesOverview(ctx *gin.Context) {
 				Func: "freqDistrib",
 				Args: rdb.FreqDistribArgs{
 					CorpusPath:  corpusPath,
-					Query:       queryProps.query,
+					Ops:         queryProps.ops,
 					Crit:        fmt.Sprintf("%s 0", attr),
 					IsTextTypes: true,
 					FreqLimit:   flimit,

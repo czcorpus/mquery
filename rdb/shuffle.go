@@ -19,6 +19,7 @@
 package rdb
 
 import (
+	"github.com/czcorpus/mquery/corpus/concops"
 	"hash/fnv"
 	"path/filepath"
 	"strconv"
@@ -48,7 +49,7 @@ func (args *ConcordanceArgs) ShuffleSeed() uint64 {
 	for _, v := range []string{
 		filepath.Base(args.CorpusPath),
 		subcorpusID(args.SubcPath),
-		args.Query,
+		concops.CacheQuery(args.Ops), // = the query itself for plain queries
 		args.CollQuery,
 		strconv.Itoa(args.CollLftCtx),
 		strconv.Itoa(args.CollRgtCtx),
