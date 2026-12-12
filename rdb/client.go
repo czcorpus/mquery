@@ -71,8 +71,12 @@ type FreqDistribArgs struct {
 	Ops         []concops.Op
 	Crit        string
 	IsTextTypes bool
-	FreqLimit   int
-	MaxItems    int
+	// UseManateeNorms - if true, the norms provided by Manatee (sizes of
+	// structural attribute values in case the first level of the criterion
+	// is a structural attribute) are used instead of the (sub)corpus size
+	UseManateeNorms bool
+	FreqLimit       int
+	MaxItems        int
 	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
 	// the concordance file cache for the specified time. Existing cached
 	// concordances are used regardless of this value.

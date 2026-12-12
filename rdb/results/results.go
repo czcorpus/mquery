@@ -156,6 +156,9 @@ type FreqDistribItem struct {
 	Freq int64   `json:"freq"`
 	Base int64   `json:"base"`
 	IPM  float32 `json:"ipm"`
+	// Values contains values of individual levels for multi-level
+	// criteria (nil otherwise); used by /freqs-ml
+	Values []string `json:"-"`
 }
 
 type WordFormsItem struct {
@@ -177,6 +180,28 @@ type FreqDistribResponse struct {
 	ResultType       rdb.ResultType      `json:"resultType"`
 	Error            error               `json:"error,omitempty"`
 } // @name Freq
+
+// FreqsMLItem is a single item of a multi-level frequency distribution
+type FreqsMLItem struct {
+	// Values contains a value for each frequency level
+	Values []string `json:"values"`
+	Freq   int64    `json:"freq"`
+	// Base is the size of the (sub)corpus or, in case the first level
+	// is a structural attribute, the size (in tokens) of all the structures
+	// with the respective value
+	Base int64   `json:"base"`
+	IPM  float32 `json:"ipm"`
+} // @name FreqsMLItem
+
+// FreqsMLResponse is a response of the /freqs-ml action
+type FreqsMLResponse struct {
+	ConcSize   int64          `json:"concSize"`
+	CorpusSize int64          `json:"corpusSize"`
+	SubcSize   int64          `json:"subcSize,omitempty"`
+	Fcrit      string         `json:"fcrit"`
+	Items      []FreqsMLItem  `json:"items"`
+	ResultType rdb.ResultType `json:"resultType"`
+} // @name FreqsMLResponse
 
 type FreqDistrib struct {
 

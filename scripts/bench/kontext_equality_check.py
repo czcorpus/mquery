@@ -8,7 +8,9 @@ Each chain is translated to KonText raw `q` operations and sent to KonText's
 MQuery receives the same chain as JSON. Compared: concordance size, line
 positions (in order), line text (left/KWIC/right, whitespace normalized),
 KWIC word/i frequencies and collocations (lemma, -3..3; logDice for each chain,
-all other measures for the plain query).
+all other measures for the plain query). Then multi-level frequencies
+(MQuery /freqs-ml vs. KonText /freqs with the same fcrit) are compared
+for FREQS_ML_CASES.
 
 usage: kontext_equality_check.py MQUERY_URL KONTEXT_URL CORPUS [--lines N]
 e.g.:  KONTEXT_AUTH_FILE=/path/to/file kontext_equality_check.py \
@@ -204,6 +206,26 @@ def compare_colls(kc, mc):
     return None
 
 
+def kontext_freqs_ml(kt, corpus, ops, fcrit):
+    q = to_kontext_ops(ops)
+    # KonText requires an existing concordance
+    http_get(kt + '/view', {'corpname': corpus, 'q': q, 'format': 'json', 'pagesize': 1, 'shuffle': 0})
+    d = http_get(kt + '/freqs', {
+        'corpname': corpus, 'q': q, 'format': 'json', 'fcrit': fcrit, 'flimit': 1,
+        'fpage': 1, 'fpagesize': 100000})
+    if d.get('messages') and any(m[0] == 'error' for m in d['messages']):
+        raise RuntimeError('KonText error: {}'.format(d['messages'][0][1]))
+    return {
+        tuple(' '.join(w['n'].split()) for w in it['Word']): (it['freq'], it['norm'])
+        for it in d['Blocks'][0]['Items']}
+
+
+def mquery_freqs_ml(mq, corpus, ops, levels):
+    d = http_post(mq + '/freqs-ml/' + corpus, {
+        'ops': ops, 'levels': levels, 'flimit': 1, 'maxItems': 100000})
+    return d['fcrit'], {tuple(it['values']): (it['freq'], it['base']) for it in d['items']}
+
+
 BASE = {'op': 'query', 'q': '[lemma="pejsek"]', 'defaultAttr': 'lemma'}
 BASE_WORD = {'op': 'query', 'q': '"pes"'}
 FILT_ADJ = {'op': 'filter', 'positive': True, 'q': '[tag="A.*"]', 'from': '-1', 'to': '-1', 'rank': 1}
@@ -235,6 +257,21 @@ CHAINS = [
     ('swapKwicColl after filter', [BASE, FILT_ADJ, {'op': 'swapKwicColl', 'coll': 1}]),
     ('filter + sort + firstInStruct', [BASE, FILT_ADJ, {'op': 'sort', 'levels': [
         {'attr': 'lemma', 'ctx': '-1<0'}]}, {'op': 'firstInStruct', 'struct': 'doc'}]),
+]
+
+
+# (name, chain, levels); levels with structural attributes are tested only
+# as a single level (KonText fails with multi-level ones)
+FREQS_ML_CASES = [
+    ('left word + KWIC lemma', [BASE], [
+        {'attr': 'word', 'ignoreCase': True, 'ctx': '-1<0'}, {'attr': 'lemma'}]),
+    ('filtered, tag right + KWIC word', [BASE, FILT_ADJ], [
+        {'attr': 'tag', 'ctx': '1>0'}, {'attr': 'word', 'ignoreCase': True, 'ctx': '0~0>0'}]),
+    ('multi-token KWIC + lemma after', [{'op': 'query', 'q': '[tag="A.*"]{1,3}[lemma="pes"]'}, {'op': 'removeNested'}], [
+        {'attr': 'word', 'ctx': '0~0>0'}, {'attr': 'lemma', 'ctx': '1>0'}]),
+    ('context range, three levels', [BASE, {'op': 'firstInStruct', 'struct': 'doc'}], [
+        {'attr': 'lemma', 'ctx': '-2<0~-1<0'}, {'attr': 'word', 'ignoreCase': True}, {'attr': 'tag', 'ctx': '1>0'}]),
+    ('structural attribute', [BASE], [{'attr': 'doc.txtype_group', 'ctx': '0'}]),
 ]
 
 
@@ -309,8 +346,24 @@ def main():
                 print('  - ' + p)
         else:
             print('OK   {}: {}'.format(name, summary))
-    print('\n{} of {} chains differ'.format(failed, len(CHAINS)))
-    sys.exit(1 if failed else 0)
+    print('\n{} of {} chains differ\n'.format(failed, len(CHAINS)))
+
+    failed_ml = 0
+    for name, ops, levels in FREQS_ML_CASES:
+        try:
+            fcrit, mf = mquery_freqs_ml(mq, args.corpus, ops, levels)
+            kf = kontext_freqs_ml(kt, args.corpus, ops, fcrit)
+            if kf == mf:
+                print('OK   freqs-ml {}: {} items, fcrit={}'.format(name, len(mf), fcrit))
+                continue
+            diff = sorted(set(kf.items()) ^ set(mf.items()))[:6]
+            problem = '{} vs {} items, e.g. {}'.format(len(kf), len(mf), diff)
+        except Exception as ex:
+            problem = 'error: {}'.format(ex)
+        failed_ml += 1
+        print('FAIL freqs-ml {}:\n  - {}'.format(name, problem))
+    print('\n{} of {} freqs-ml cases differ'.format(failed_ml, len(FREQS_ML_CASES)))
+    sys.exit(1 if failed or failed_ml else 0)
 
 
 if __name__ == '__main__':

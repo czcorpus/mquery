@@ -145,6 +145,11 @@ func (api *apiServer) Start(ctx context.Context) {
 		"/freqs/:corpusId", ceActions.FreqDistrib)
 
 	engine.GET(
+		"/freqs-ml/:corpusId", ceActions.FreqsML)
+	engine.POST(
+		"/freqs-ml/:corpusId", ceActions.FreqsML)
+
+	engine.GET(
 		"/freqs2/:corpusId", ceActions.FreqDistribParallel)
 
 	engine.GET(

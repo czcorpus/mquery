@@ -24,6 +24,7 @@ import (
 	"github.com/czcorpus/mquery/mango"
 	"github.com/czcorpus/mquery/merror"
 	"github.com/czcorpus/mquery/rdb/results"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -31,6 +32,9 @@ import (
 // CompileFreqResult merges three vectors holding words, freqs and norms
 // (as provided by Manatee), sorts the values and returns at most
 // maxItems.
+// The order is deterministic: by frequency (descending), then by value.
+// If useManateeNorms is true (and no text type norms are provided), nonzero
+// norms provided by Manatee are used instead of corpSize.
 // Please note that the function sorts the frequency results in RAM so it
 // may be quite demanding based on corpus size and underlying concordance.
 func CompileFreqResult(
@@ -38,6 +42,7 @@ func CompileFreqResult(
 	corpSize int64,
 	maxItems int,
 	norms map[string]int64,
+	useManateeNorms bool,
 ) ([]*results.FreqDistribItem, error) {
 	ans := make([]*results.FreqDistribItem, 0, len(freqs.Freqs))
 	isTT := len(norms) > 0
@@ -51,19 +56,23 @@ func CompileFreqResult(
 				return ans, fmt.Errorf("cannot find norm for `%s`", freqs.Words[i])
 			}
 
+		} else if useManateeNorms && i < len(freqs.Norms) && freqs.Norms[i] > 0 {
+			norm = freqs.Norms[i]
+
 		} else {
 			norm = corpSize
 		}
 		if norm > 0 {
-			ans = append(
-				ans,
-				&results.FreqDistribItem{
-					Freq: freqs.Freqs[i],
-					Base: norm,
-					IPM:  float32(freqs.Freqs[i]) / float32(norm) * 1e6,
-					Word: freqs.Words[i],
-				},
-			)
+			item := &results.FreqDistribItem{
+				Freq: freqs.Freqs[i],
+				Base: norm,
+				IPM:  float32(freqs.Freqs[i]) / float32(norm) * 1e6,
+				Word: freqs.Words[i],
+			}
+			if freqs.Levels != nil {
+				item.Values = freqs.Levels[i]
+			}
+			ans = append(ans, item)
 			presentValues[freqs.Words[i]] = true
 		}
 	}
@@ -84,7 +93,15 @@ func CompileFreqResult(
 	if maxItems < lenLimit {
 		lenLimit = maxItems
 	}
-	sort.Slice(ans, func(i, j int) bool { return ans[i].Freq > ans[j].Freq })
+	sort.Slice(ans, func(i, j int) bool {
+		if ans[i].Freq != ans[j].Freq {
+			return ans[i].Freq > ans[j].Freq
+		}
+		if ans[i].Word != ans[j].Word {
+			return ans[i].Word < ans[j].Word
+		}
+		return slices.Compare(ans[i].Values, ans[j].Values) < 0
+	})
 	return ans[:lenLimit], nil
 }
 
