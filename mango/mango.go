@@ -64,7 +64,11 @@ type GoVector struct {
 }
 
 type Freqs struct {
-	Words      []string
+	Words []string
+	// Levels contains values of individual levels of a multi-level
+	// criterion (Words contain them joined by spaces); nil for
+	// single-level criteria
+	Levels     [][]string
 	Freqs      []int64
 	Norms      []int64
 	ConcSize   int64
@@ -372,7 +376,7 @@ func CalcFreqDist(corpusID, subcID string, ops []concops.Op, fcrit string, flimi
 	}
 	ret.Freqs = IntVectorToSlice(GoVector{ans.freqs})
 	ret.Norms = IntVectorToSlice(GoVector{ans.norms})
-	ret.Words = StrVectorToSlice(GoVector{ans.words})
+	ret.Words, ret.Levels = freqWordsToSlices(ans.words)
 	ret.ConcSize = int64(ans.concSize)
 	ret.CorpusSize = int64(ans.corpusSize)
 	ret.SubcSize = int64(ans.searchSize)
@@ -447,6 +451,39 @@ func GetWordList(
 		ret.Items = append(ret.Items, WordListItem{Value: row[:sepIdx], Freq: freq})
 	}
 	return ret, nil
+}
+
+// freqWordsToSlices imports values of a frequency distribution.
+// Manatee joins values of individual criterion levels by `\t`,
+// so they are split into levels before the whitespace normalization.
+func freqWordsToSlices(v C.MVector) (words []string, levels [][]string) {
+	raw := rawStrVectorToSlice(v)
+	words = make([]string, len(raw))
+	for i, w := range raw {
+		words[i] = normalizeMultiword(w)
+		if strings.Contains(w, "\t") {
+			if levels == nil {
+				levels = make([][]string, len(raw))
+			}
+			levels[i] = splitFreqLevels(w)
+		}
+	}
+	if levels != nil {
+		for i, lv := range levels {
+			if lv == nil {
+				levels[i] = splitFreqLevels(raw[i])
+			}
+		}
+	}
+	return
+}
+
+func splitFreqLevels(w string) []string {
+	ans := strings.Split(w, "\t")
+	for i, v := range ans {
+		ans[i] = normalizeMultiword(v)
+	}
+	return ans
 }
 
 func normalizeMultiword(w string) string {

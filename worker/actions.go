@@ -103,7 +103,7 @@ func (w *Worker) freqDistrib(args rdb.FreqDistribArgs) results.FreqDistrib {
 		}
 	}
 	mergedFreqs, err := CompileFreqResult(
-		freqs, freqs.SubcSize, args.MaxItems, norms)
+		freqs, freqs.SubcSize, args.MaxItems, norms, args.UseManateeNorms)
 	ans.Freqs = mergedFreqs
 	ans.ConcSize = freqs.ConcSize
 	ans.CorpusSize = freqs.CorpusSize

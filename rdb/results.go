@@ -28,6 +28,7 @@ const (
 	ResultTypeCollFreqData             ResultType = "collFreqData"
 	ResultTypeFreqs                    ResultType = "freqs"
 	ResultTypeMultipleFreqs            ResultType = "multipleFreqs"
+	ResultTypeFreqsML                  ResultType = "freqsML"
 	ResultTypeCorpusInfo               ResultType = "corpusInfo"
 	ResultTypeTextTypeNorms            ResultType = "textTypeNorms"
 	ResultTypeTokenContext             ResultType = "tokenContext"

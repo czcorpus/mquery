@@ -116,3 +116,18 @@ func collocationsPostDoc() {}
 // @Failure      400 {object} concops.OpError
 // @Router       /text-types/{corpusId} [post]
 func textTypesPostDoc() {}
+
+// freqsMLPostDoc godoc
+// @Summary      FreqsML (POST)
+// @Description  Calculate a multi-level frequency distribution of a concordance. See the GET variant for details.
+// @Description  All the arguments are passed as a JSON object (FreqsMLRequest); `levels` is a list of objects
+// @Description  (e.g. `[{"attr":"word","ignoreCase":true,"ctx":"-1<0"},{"attr":"lemma","ctx":"0~0>0"}]`).
+// @Accept       json
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus to search in"
+// @Param        request body FreqsMLRequest true "Concordance definition and frequency levels"
+// @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`)."
+// @Success      200 {object} results.FreqsMLResponse
+// @Failure      400 {object} concops.OpError
+// @Router       /freqs-ml/{corpusId} [post]
+func freqsMLPostDoc() {}

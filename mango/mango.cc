@@ -448,6 +448,36 @@ CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath
     return ans;
 }
 
+/**
+ * Manatee provides norms (sizes of structural attribute values) only for
+ * single-level criteria starting with a structural attribute (for multi-level
+ * ones, it looks up the whole tab-joined value, which fails). This fills in the
+ * missing norms of multi-level items the same way Manatee does it for single-level ones.
+ */
+void fill_multilevel_norms(Corpus* corp, const char* fcrit, vector<string>& words, vector<PosInt>& norms) {
+    string first(fcrit);
+    first = first.substr(0, first.find(' '));
+    first = first.substr(0, first.find('/'));
+    if (first.find('.') == string::npos) {
+        return;
+    }
+    PosAttr* attr = corp->get_attr(first);
+    unique_ptr<Frequency> norm(attr->get_stat("token:l"));
+    for (size_t i = 0; i < words.size() && i < norms.size(); i++) {
+        if (norms[i] != 0) {
+            continue;
+        }
+        size_t tab = words[i].find('\t');
+        if (tab == string::npos) {
+            continue;
+        }
+        int id = attr->str2id(words[i].substr(0, tab).c_str());
+        if (id >= 0) {
+            norms[i] = norm->freq(id);
+        }
+    }
+}
+
 FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spec, const char* fcrit, PosInt flimit, ConcCacheArgs cc) {
     string cPath(corpusPath);
     ConcCacheInfo ccInfo;
@@ -476,6 +506,7 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spe
             subc = new SubCorpus(corp, subcPath);
             conc = open_conc(subc, spec, cc, ccInfo);
             subc->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
+            fill_multilevel_norms(subc, fcrit, words, norms);
             concSize = conc->size();
             corpSize = corp->size();
             searchSize = subc->search_size();
@@ -483,6 +514,7 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spe
         } else {
             conc = open_conc(corp, spec, cc, ccInfo);
             corp->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
+            fill_multilevel_norms(corp, fcrit, words, norms);
             concSize = conc->size();
             corpSize = corp->size();
             searchSize = corp->size();
