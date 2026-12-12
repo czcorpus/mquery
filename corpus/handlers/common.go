@@ -124,7 +124,7 @@ func (a *Actions) determineQueryProps(ctx *gin.Context, spec concSpecArgs) query
 	if vc.MaxOps <= 0 {
 		vc.MaxOps = defaultMaxConcOps
 	}
-	if attrs := corpusConf.AllPosAttrs().GetIDs(); len(attrs) > 0 {
+	if attrs := corpusPosAttrIDs(corpusConf); len(attrs) > 0 {
 		vc.PosAttrs = attrs
 	}
 	if err := concops.Validate(ops, vc); err != nil {

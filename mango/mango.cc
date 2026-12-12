@@ -980,6 +980,113 @@ KWICRowsRetval conc_examples_with_coll_phrase(
         }
     }
 
+KWICLinesRetval conc_kwiclines(
+    const char* corpusPath,
+    const char* subcPath,
+    ConcSpec spec,
+    const char* collQuery,
+    const char* collLctx,
+    const char* collRctx,
+    const char* leftCtx,
+    const char* rightCtx,
+    const char* attrs,
+    const char* ctxAttrs,
+    const char* structs,
+    const char* refs,
+    PosInt fromLine,
+    PosInt limit,
+    int shuffle,
+    unsigned long long shuffleSeed,
+    ConcCacheArgs cc) {
+
+    KWICLinesRetval ans {};
+    ans.concCache.status = CONC_CACHE_NONE;
+    ans.concCache.err = nullptr;
+    ans.concCache.loadedOps = 0;
+    Corpus* corp = nullptr;
+    SubCorpus* subc = nullptr;
+    Concordance* conc = nullptr;
+    KWICLines* kl = nullptr;
+    KWICLineItem* lines = nullptr;
+    PosInt numLines = 0;
+
+    try {
+        corp = new Corpus(string(corpusPath));
+        ans.corpusSize = corp->size();
+        ans.searchSize = ans.corpusSize;
+        if (subcPath && *subcPath != '\0') {
+            subc = new SubCorpus(corp, subcPath);
+            ans.searchSize = subc->search_size();
+        }
+        conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ans.concCache);
+        if (collQuery != nullptr && *collQuery != '\0') {
+            // the same as the `filter` operation (but never cached)
+            int collnum = conc->numofcolls() + 1;
+            conc->set_collocation(collnum, string(collQuery) + ";", collLctx, collRctx, 1);
+            conc->delete_pnfilter(collnum, true);
+        }
+        ans.concSize = conc->size();
+        if (ans.concSize > 0 && fromLine >= ans.concSize) {
+            ans.err = strdup("line range out of result size");
+            ans.errorCode = 1;
+
+        } else if (ans.concSize > 0 && limit > 0) {
+            if (shuffle) {
+                shuffle_seeded(conc, shuffleSeed);
+            }
+            limit = std::min(limit, ans.concSize - fromLine);
+            lines = (KWICLineItem*)calloc(limit, sizeof(KWICLineItem));
+            // note: maxctx and ignore_nondef use Manatee defaults (as in KonText)
+            kl = new KWICLines(
+                corp, conc->RS(true, fromLine, fromLine + limit),
+                leftCtx, rightCtx, attrs, ctxAttrs, structs, refs);
+            while (numLines < limit && kl->nextline()) {
+                KWICLineItem &item = lines[numLines];
+                item.pos = kl->get_pos();
+                item.kwiclen = kl->get_kwiclen();
+                item.ctxbeg = kl->get_ctxbeg();
+                item.ctxend = kl->get_ctxend();
+                item.linegroup = kl->get_linegroup();
+                item.left = new vector<string>(kl->get_left());
+                item.kwic = new vector<string>(kl->get_kwic());
+                item.right = new vector<string>(kl->get_right());
+                item.refs = new vector<string>(kl->get_ref_list());
+                numLines++;
+            }
+            ans.lines = lines;
+            ans.size = numLines;
+        }
+
+    } catch (std::exception &e) {
+        if (lines != nullptr) {
+            // note: items after numLines are zeroed (calloc)
+            kwiclines_free(lines, limit);
+        }
+        ans.lines = nullptr;
+        ans.size = 0;
+        ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
+    }
+    delete kl;
+    delete conc;
+    delete subc;
+    delete corp;
+    return ans;
+}
+
+void kwiclines_free(KWICLineItem* lines, int numItems) {
+    if (lines == nullptr) {
+        return;
+    }
+    for (int i = 0; i < numItems; i++) {
+        delete (vector<string>*)lines[i].left;
+        delete (vector<string>*)lines[i].kwic;
+        delete (vector<string>*)lines[i].right;
+        delete (vector<string>*)lines[i].refs;
+    }
+    free(lines);
+}
+
 /**
  * @brief This function frees all the allocated memory
  * for a concordance example. It is intended to be called

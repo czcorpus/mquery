@@ -122,6 +122,19 @@ type TermFrequencyArgs ConcordanceArgs
 
 // --------------
 
+// KWICViewArgs specifies concordance lines in Manatee's KWICLines form
+// (values are in Manatee format, lists are comma-separated)
+type KWICViewArgs struct {
+	LeftCtx  string
+	RightCtx string
+	Attrs    string
+	CtxAttrs string
+	Structs  string
+	Refs     string
+}
+
+// --------------
+
 type ConcordanceArgs struct {
 	CorpusPath string
 	SubcPath   string
@@ -146,6 +159,12 @@ type ConcordanceArgs struct {
 	// the concordance file cache for the specified time. Existing cached
 	// concordances are used regardless of this value.
 	ConcCacheTTL time.Duration
+
+	// KWICView - if set, lines are returned in Manatee's KWICLines
+	// form (see results.Concordance.KWICLines) instead of the parsed form
+	// and Attrs, ShowStructs, ShowRefs, MaxContext, ViewContextStruct
+	// are ignored
+	KWICView *KWICViewArgs
 }
 
 // AsDescription provides a human-readable representation

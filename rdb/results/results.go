@@ -417,7 +417,12 @@ func (cl ConcordanceLines) alwaysAsList() ConcordanceLines {
 
 // @name Concordance
 type Concordance struct {
-	Lines      ConcordanceLines
+	Lines ConcordanceLines
+
+	// KWICLines are filled instead of Lines if lines in Manatee's
+	// KWICLines form are requested
+	KWICLines []mango.KWICLine
+
 	ConcSize   int
 	Corpname   string
 	CorpusSize int
@@ -452,6 +457,50 @@ func (res Concordance) MarshalJSON() ([]byte, error) {
 			Error:      res.Error,
 		},
 	)
+}
+
+// KWICLinesResponse is a concordance with lines in Manatee's KWICLines form
+type KWICLinesResponse struct {
+	Lines      []mango.KWICLine `json:"lines"`
+	ConcSize   int              `json:"concSize"`
+	Corpname   string           `json:"corpname"`
+	CorpusSize int              `json:"corpusSize"`
+	// SubcSize is the subcorpus size (only if a subcorpus is involved)
+	SubcSize int `json:"subcSize,omitempty"`
+	// IPM is relative to the subcorpus size if a subcorpus is involved
+	IPM        float64        `json:"ipm"`
+	ResultType rdb.ResultType `json:"resultType"`
+} // @name KWICLinesResponse
+
+// AsKWICLinesResponse exports the concordance with lines
+// in Manatee's KWICLines form
+func (res Concordance) AsKWICLinesResponse() KWICLinesResponse {
+	lines := res.KWICLines
+	if lines == nil {
+		lines = []mango.KWICLine{}
+	}
+	// note: gob (worker -> API server) decodes empty slices as nil
+	nonNil := func(v []string) []string {
+		if v == nil {
+			return []string{}
+		}
+		return v
+	}
+	for i := range lines {
+		lines[i].Left = nonNil(lines[i].Left)
+		lines[i].KWIC = nonNil(lines[i].KWIC)
+		lines[i].Right = nonNil(lines[i].Right)
+		lines[i].Refs = nonNil(lines[i].Refs)
+	}
+	return KWICLinesResponse{
+		Lines:      lines,
+		ConcSize:   res.ConcSize,
+		Corpname:   res.Corpname,
+		CorpusSize: res.CorpusSize,
+		SubcSize:   res.SubcSize,
+		IPM:        res.ipm(),
+		ResultType: res.Type(),
+	}
 }
 
 func (res Concordance) ipm() float64 {
