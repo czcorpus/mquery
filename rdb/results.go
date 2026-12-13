@@ -33,6 +33,7 @@ const (
 	ResultTypeTextTypeNorms            ResultType = "textTypeNorms"
 	ResultTypeCorpusRegistry           ResultType = "corpusRegistry"
 	ResultTypeCreateSubcorpus          ResultType = "createSubcorpus"
+	ResultTypeCorpRegions              ResultType = "corpRegions"
 	ResultTypeTokenContext             ResultType = "tokenContext"
 	ResultTypeTextTypesAvailValues     ResultType = "textTypesAvailValues"
 	ResultTypeWordList                 ResultType = "wordList"

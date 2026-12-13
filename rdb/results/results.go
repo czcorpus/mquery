@@ -566,6 +566,24 @@ func (res CorpusInfo) MarshalJSON() ([]byte, error) {
 
 // -----------------
 
+// CorpRegions contains raw contents of corpus regions (alternating strings
+// and their classes) and values of reference attributes at a position
+type CorpRegions struct {
+	Regions [][]string        `json:"regions"`
+	Refs    map[string]string `json:"refs"`
+	Error   error             `json:"error,omitempty"`
+}
+
+func (res CorpRegions) Err() error {
+	return res.Error
+}
+
+func (res CorpRegions) Type() rdb.ResultType {
+	return rdb.ResultTypeCorpRegions
+}
+
+// -----------------
+
 // CreateSubcorpus describes a newly created saved subcorpus
 type CreateSubcorpus struct {
 	// Empty is true if no position matched the subcorpus specification

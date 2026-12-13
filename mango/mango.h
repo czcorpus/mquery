@@ -274,6 +274,19 @@ typedef struct KWICLinesRetval {
     ConcCacheInfo concCache;
 } KWICLinesRetval;
 
+/**
+ * CorpRegionsRetval contains raw CorpRegion outputs (pairs of a string
+ * and its class) of multiple regions flattened into `tokens`; `regionSizes`
+ * contains the number of items of the individual regions. `refValues` contains
+ * values of requested attributes at a requested position.
+ */
+typedef struct CorpRegionsRetval {
+    MVector tokens;
+    MVector regionSizes;
+    MVector refValues;
+    const char* err;
+} CorpRegionsRetval;
+
 typedef struct CorpRegionRetval {
     const char* err;
     const char* text;
@@ -468,6 +481,15 @@ KWICLinesRetval conc_kwiclines(
     ConcCacheArgs cc);
 
 void kwiclines_free(KWICLineItem* lines, int numItems);
+
+CorpRegionsRetval get_corp_regions(
+    const char* corpusPath,
+    const char* attrs,
+    const char* structs,
+    const PosInt* bounds, // [from1, to1, from2, to2, ...]
+    int numRegions,
+    const char* refs, // comma-separated attributes (e.g. doc.title)
+    PosInt refsPos);
 
 CorpRegionRetval get_corp_region(
     const char* corpusPath,

@@ -212,6 +212,17 @@ type CreateSubcorpusArgs struct {
 
 // --------------
 
+type CorpRegionsArgs struct {
+	CorpusPath string
+	Attrs      []string
+	Structs    []string
+	Regions    [][2]int64
+	Refs       []string
+	RefsPos    int64
+}
+
+// --------------
+
 type CorpusRegistryArgs struct {
 	CorpusPath string
 }

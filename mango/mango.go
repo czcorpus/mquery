@@ -783,6 +783,58 @@ func GetStructAttrValues(corpusPath string, limit int) ([]GoStructAttr, error) {
 	return ret, nil
 }
 
+// GoCorpRegions contains raw CorpRegion data (alternating strings and their
+// classes, just like Manatee's Python API provides) of individual regions
+// and values of requested reference attributes.
+type GoCorpRegions struct {
+	Regions   [][]string
+	RefValues []string
+}
+
+// GetCorpRegions returns raw contents of corpus regions ([from, to) pairs)
+// with provided positional attributes and structures (see Manatee's CorpRegion)
+// and values of attributes `refs` (typically structural ones, e.g. doc.title)
+// at position `refsPos`.
+func GetCorpRegions(
+	corpusPath string, attrs, structs []string, regions [][2]int64, refs []string, refsPos int64,
+) (GoCorpRegions, error) {
+	var cs cStrings
+	defer cs.free()
+	var ret GoCorpRegions
+	bounds := make([]C.PosInt, 2*len(regions)+1) // (+1 = never empty)
+	for i, r := range regions {
+		bounds[2*i] = C.PosInt(r[0])
+		bounds[2*i+1] = C.PosInt(r[1])
+	}
+	ans := C.get_corp_regions(
+		cs.new(corpusPath),
+		cs.new(strings.Join(attrs, ",")),
+		cs.new(strings.Join(structs, ",")),
+		&bounds[0],
+		C.int(len(regions)),
+		cs.new(strings.Join(refs, ",")),
+		C.PosInt(refsPos),
+	)
+	if ans.err != nil {
+		err := errors.New(C.GoString(ans.err))
+		C.free(unsafe.Pointer(ans.err))
+		return ret, err
+	}
+	defer C.delete_str_vector(ans.tokens)
+	defer C.delete_int_vector(ans.regionSizes)
+	defer C.delete_str_vector(ans.refValues)
+	tokens := rawStrVectorToSlice(ans.tokens)
+	sizes := IntVectorToSlice(GoVector{ans.regionSizes})
+	ret.Regions = make([][]string, len(sizes))
+	offset := 0
+	for i, size := range sizes {
+		ret.Regions[i] = tokens[offset : offset+int(size)]
+		offset += int(size)
+	}
+	ret.RefValues = rawStrVectorToSlice(ans.refValues)
+	return ret, nil
+}
+
 func GetCorpRegion(corpusPath string, lftCtx, rgtCtx int64, structs, attrs []string) (GoTokenContext, error) {
 	var cs cStrings
 	defer cs.free()

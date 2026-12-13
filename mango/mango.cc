@@ -1621,6 +1621,58 @@ void delete_struct_attr_values(StructAttrValuesV items, int numItems) {
 }
 
 
+CorpRegionsRetval get_corp_regions(
+    const char* corpusPath,
+    const char* attrs,
+    const char* structs,
+    const PosInt* bounds,
+    int numRegions,
+    const char* refs,
+    PosInt refsPos
+) {
+    CorpRegionsRetval ans;
+    ans.err = nullptr;
+    ans.tokens = nullptr;
+    ans.regionSizes = nullptr;
+    ans.refValues = nullptr;
+    Corpus* corp = nullptr;
+    CorpRegion* region = nullptr;
+    vector<string>* tokens = new vector<string>();
+    vector<PosInt>* sizes = new vector<PosInt>();
+    vector<string>* refValues = new vector<string>();
+    try {
+        corp = new Corpus(string(corpusPath));
+        region = new CorpRegion(corp, attrs, structs);
+        for (int i = 0; i < numRegions; i++) {
+            // the same as Python's CorpRegion.region (default delimiters)
+            const std::vector<std::string>& xreg = region->region(bounds[2 * i], bounds[2 * i + 1]);
+            tokens->insert(tokens->end(), xreg.begin(), xreg.end());
+            sizes->push_back(xreg.size());
+        }
+        std::stringstream refsStream(refs != nullptr ? refs : "");
+        string ref;
+        while (std::getline(refsStream, ref, ',')) {
+            if (ref.empty()) {
+                continue;
+            }
+            PosAttr* attr = corp->get_attr(ref); // owned by the corpus
+            refValues->push_back(attr->pos2str(refsPos));
+        }
+        ans.tokens = tokens;
+        ans.regionSizes = sizes;
+        ans.refValues = refValues;
+
+    } catch (std::exception &e) {
+        ans.err = strdup(e.what());
+        delete tokens;
+        delete sizes;
+        delete refValues;
+    }
+    delete region;
+    delete corp;
+    return ans;
+}
+
 CorpRegionRetval get_corp_region(
     const char* corpusPath,
     PosInt fromPos,

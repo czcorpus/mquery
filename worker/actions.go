@@ -272,6 +272,26 @@ func (w *Worker) calcCollFreqData(args rdb.CalcCollFreqDataArgs) results.CollFre
 	return results.CollFreqData{}
 }
 
+func (w *Worker) corpRegions(args rdb.CorpRegionsArgs) results.CorpRegions {
+	var ans results.CorpRegions
+	data, err := mango.GetCorpRegions(
+		args.CorpusPath, args.Attrs, args.Structs, args.Regions, args.Refs, args.RefsPos)
+	if err != nil {
+		if strings.Contains(err.Error(), "AttrNotFound") {
+			// an unknown attribute or structure provided by a user
+			err = merror.InputError{Msg: err.Error()}
+		}
+		ans.Error = err
+		return ans
+	}
+	ans.Regions = data.Regions
+	ans.Refs = make(map[string]string, len(args.Refs))
+	for i, ref := range args.Refs {
+		ans.Refs[ref] = data.RefValues[i]
+	}
+	return ans
+}
+
 func (w *Worker) corpusRegistry(args rdb.CorpusRegistryArgs) results.CorpusRegistry {
 	var ans results.CorpusRegistry
 	ans.Registry, ans.Error = mango.GetCorpusRegistry(args.CorpusPath)
