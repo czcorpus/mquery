@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCompileFreqResultDeterministicOrder(t *testing.T) {
+func TestCompileFreqResultKeepsManateeOrderOfTies(t *testing.T) {
 	freqs := &mango.Freqs{
 		Words: []string{"c", "a b", "b", "a b", "d"},
 		Levels: [][]string{
@@ -38,10 +38,26 @@ func TestCompileFreqResultDeterministicOrder(t *testing.T) {
 	ans, err := CompileFreqResult(freqs, 100, 4, nil, false)
 	require.NoError(t, err)
 	require.Len(t, ans, 4)
-	assert.Equal(t, []string{"a", "b"}, ans[0].Values)
-	assert.Equal(t, []string{"a b", ""}, ans[1].Values)
-	assert.Equal(t, "b", ans[2].Word)
+	assert.Equal(t, []string{"a b", ""}, ans[0].Values)
+	assert.Equal(t, "b", ans[1].Word)
+	assert.Equal(t, []string{"a", "b"}, ans[2].Values)
 	assert.Equal(t, "c", ans[3].Word)
+}
+
+func TestCompileFreqResultZeroFreqValuesOrder(t *testing.T) {
+	freqs := &mango.Freqs{
+		Words: []string{"news"},
+		Freqs: []int64{3},
+		Norms: []int64{0},
+	}
+	norms := map[string]int64{"news": 10, "poetry": 20, "fiction": 30, "drama": 40}
+	ans, err := CompileFreqResult(freqs, 100, 10, norms, false)
+	require.NoError(t, err)
+	words := make([]string, len(ans))
+	for i, item := range ans {
+		words[i] = item.Word
+	}
+	assert.Equal(t, []string{"news", "drama", "fiction", "poetry"}, words)
 }
 
 func TestCompileFreqResultManateeNorms(t *testing.T) {

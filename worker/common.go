@@ -76,31 +76,35 @@ func CompileFreqResult(
 			presentValues[freqs.Words[i]] = true
 		}
 	}
-	for nName, nValue := range norms {
+	// zero-frequency values are appended in a fixed (alphabetical) order
+	// as map iteration order is random
+	zeroValues := make([]string, 0, len(norms))
+	for nName := range norms {
 		if !presentValues[nName] {
-			ans = append(
-				ans,
-				&results.FreqDistribItem{
-					Freq: 0,
-					Base: nValue,
-					IPM:  0.0,
-					Word: nName,
-				},
-			)
+			zeroValues = append(zeroValues, nName)
 		}
+	}
+	slices.Sort(zeroValues)
+	for _, nName := range zeroValues {
+		ans = append(
+			ans,
+			&results.FreqDistribItem{
+				Freq: 0,
+				Base: norms[nName],
+				IPM:  0.0,
+				Word: nName,
+			},
+		)
 	}
 	lenLimit := len(ans)
 	if maxItems < lenLimit {
 		lenLimit = maxItems
 	}
-	sort.Slice(ans, func(i, j int) bool {
-		if ans[i].Freq != ans[j].Freq {
-			return ans[i].Freq > ans[j].Freq
-		}
-		if ans[i].Word != ans[j].Word {
-			return ans[i].Word < ans[j].Word
-		}
-		return slices.Compare(ans[i].Values, ans[j].Values) < 0
+	// Items with the same frequency keep Manatee's order (which is deterministic).
+	// This is the same order KonText's legacy backend produces (a stable sort
+	// of Manatee's frequency distribution) so paginated results are identical.
+	sort.SliceStable(ans, func(i, j int) bool {
+		return ans[i].Freq > ans[j].Freq
 	})
 	return ans[:lenLimit], nil
 }

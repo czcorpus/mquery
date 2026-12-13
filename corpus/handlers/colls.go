@@ -36,14 +36,27 @@ const (
 	DefaultCollocationFunc = "logDice"
 	DefaultCollMaxItems    = 20
 	DefaultCollMinItems    = 0
+
+	// SrchRangeBoth is a search range around the KWIC
+	// (srchLeft positions to the left and srchRight positions to the right)
+	SrchRangeBoth = "both"
+
+	// SrchRangeLeft is a search range to the left of the KWIC
+	// (srchLeft positions; srchRight is ignored)
+	SrchRangeLeft = "left"
+
+	// SrchRangeRight is a search range to the right of the KWIC
+	// (srchRight positions; srchLeft is ignored)
+	SrchRangeRight = "right"
 )
 
 type collArgs struct {
-	queryProps  queryProps
-	measure     string
-	srchAttr    string
-	srchLeft    int
-	srchRight   int
+	queryProps queryProps
+	measure    string
+	srchAttr   string
+	// srchRange is the collocation window in Manatee's notation
+	// (positions relative to the KWIC; e.g. [-5, 5], [1, 2])
+	srchRange   [2]int
 	minCollFreq int
 	minCorpFreq int
 	maxItems    int
@@ -54,17 +67,52 @@ type collArgs struct {
 // collsReq are arguments of the /collocations action
 type collsReq struct {
 	concSpecArgs
-	Measure     string `form:"measure" json:"measure"`
-	SrchAttr    string `form:"srchAttr" json:"srchAttr"`
-	SrchLeft    int    `form:"srchLeft" json:"srchLeft"`
-	SrchRight   int    `form:"srchRight" json:"srchRight"`
-	MinCollFreq int    `form:"minCollFreq" json:"minCollFreq"`
+	Measure   string `form:"measure" json:"measure"`
+	SrchAttr  string `form:"srchAttr" json:"srchAttr"`
+	SrchLeft  int    `form:"srchLeft" json:"srchLeft"`
+	SrchRight int    `form:"srchRight" json:"srchRight"`
+	// SrchRangeType specifies the position of the search range relative
+	// to the KWIC (see SrchRangeBoth, SrchRangeLeft, SrchRangeRight)
+	SrchRangeType string `form:"srchRangeType" json:"srchRangeType"`
+	MinCollFreq   int    `form:"minCollFreq" json:"minCollFreq"`
 	// MinCorpFreq defaults to MinCollFreq
 	MinCorpFreq *int   `form:"minCorpFreq" json:"minCorpFreq"`
 	MaxItems    int    `form:"maxItems" json:"maxItems"`
 	MinItems    int    `form:"minItems" json:"minItems"`
 	Event       string `form:"event" json:"event"`
 } // @name CollocationsRequest
+
+// searchRange creates a collocation window in Manatee's notation (positions
+// relative to the KWIC) out of the range type and its left and right sizes
+func searchRange(rangeType string, srchLeft, srchRight int) ([2]int, error) {
+	switch rangeType {
+	case SrchRangeBoth, "":
+		if srchLeft < 0 {
+			return [2]int{}, fmt.Errorf("invalid srchLeft: %d, value must be greater or equal to 0", srchLeft)
+		}
+		if srchRight < 0 {
+			return [2]int{}, fmt.Errorf("invalid srchRight: %d, value must be greater or equal to 0", srchRight)
+		}
+		if srchLeft == 0 && srchRight == 0 {
+			return [2]int{}, fmt.Errorf("at least one of srchRight and srchLeft must be greater than 0")
+		}
+		return [2]int{-srchLeft, srchRight}, nil
+	case SrchRangeLeft:
+		if srchLeft < 1 {
+			return [2]int{}, fmt.Errorf("invalid srchLeft: %d, value must be greater or equal to 1", srchLeft)
+		}
+		return [2]int{-srchLeft, -1}, nil
+	case SrchRangeRight:
+		if srchRight < 1 {
+			return [2]int{}, fmt.Errorf("invalid srchRight: %d, value must be greater or equal to 1", srchRight)
+		}
+		return [2]int{1, srchRight}, nil
+	default:
+		return [2]int{}, fmt.Errorf(
+			"invalid srchRangeType: `%s` (allowed values: %s, %s, %s)",
+			rangeType, SrchRangeBoth, SrchRangeLeft, SrchRangeRight)
+	}
+}
 
 func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 	var ans collArgs
@@ -96,33 +144,12 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 		ans.srchAttr = CollDefaultAttr
 	}
 
-	ans.srchLeft = req.SrchLeft
-	if ans.srchLeft < 0 {
-		uniresp.RespondWithErrorJSON(
-			ctx,
-			fmt.Errorf("invalid srchLeft: %d, value must be greater or equal to 0", ans.srchLeft),
-			http.StatusBadRequest,
-		)
+	srchRange, err := searchRange(req.SrchRangeType, req.SrchLeft, req.SrchRight)
+	if err != nil {
+		uniresp.RespondWithErrorJSON(ctx, err, http.StatusBadRequest)
 		return ans, false
 	}
-	ans.srchRight = req.SrchRight
-	if ans.srchRight < 0 {
-		uniresp.RespondWithErrorJSON(
-			ctx,
-			fmt.Errorf("invalid srchRight: %d, value must be greater or equal to 0", ans.srchRight),
-			http.StatusBadRequest,
-		)
-		return ans, false
-	}
-
-	if ans.srchLeft == 0 && ans.srchRight == 0 {
-		uniresp.RespondWithErrorJSON(
-			ctx,
-			fmt.Errorf("at least one of srchRight and srchLeft must be greater than 0"),
-			http.StatusBadRequest,
-		)
-		return ans, false
-	}
+	ans.srchRange = srchRange
 
 	ans.minCollFreq = req.MinCollFreq
 	ans.minCorpFreq = ans.minCollFreq
@@ -147,6 +174,7 @@ func (a *Actions) fetchCollActionArgs(ctx *gin.Context) (collArgs, bool) {
 // @Param        measure query string false "a collocation measure" enums(absFreq, logLikelihood, logDice, minSensitivity, mutualInfo, mutualInfo3, mutualInfoLogF, relFreq, tScore) default(logDice)
 // @Param        srchLeft query int false "left range for candidates searching; values must be greater or equal to 1 (1 stands for words right before the searched term)" default(5)
 // @Param        srchRight query int false "right range for candidates searching; values must be greater or equal to 1 (1 stands for words right after the searched term)" default(5)
+// @Param        srchRangeType query string false "position of the search range relative to the searched term: `both` (srchLeft positions to the left and srchRight positions to the right), `left` (srchLeft positions to the left; srchRight is ignored), `right` (srchRight positions to the right; srchLeft is ignored)" enums(both, left, right) default(both)
 // @Param        srchAttr query string false "a positional attribute considered when collocations are calculated ()" default(lemma)
 // @Param        minCollFreq query int false " the minimum frequency that a collocate must have in the searched range." default(3)
 // @Param        maxItems query int false "maximum number of result items" default(20)
@@ -180,7 +208,7 @@ func (a *Actions) Collocations(ctx *gin.Context) {
 				// Note: see the range below and note that the left context
 				// is published differently (as a positive number) in contrast
 				// with the "internals" where a negative number is required
-				SrchRange:    [2]int{-collArgs.srchLeft, collArgs.srchRight},
+				SrchRange:    collArgs.srchRange,
 				MinFreq:      int64(collArgs.minCollFreq),
 				MinCorpFreq:  int64(collArgs.minCorpFreq),
 				MaxItems:     collArgs.maxItems,

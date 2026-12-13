@@ -32,7 +32,6 @@ import (
 	"unsafe"
 
 	"github.com/czcorpus/cnc-gokit/collections"
-	"github.com/czcorpus/cnc-gokit/maths"
 	"github.com/czcorpus/mquery-common/concordance"
 	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/merror"
@@ -553,7 +552,7 @@ func GetCollcations(
 		tmp := C.get_coll_item(colls, C.int(i))
 		items[i] = &GoCollItem{
 			Word:  C.GoString(tmp.word),
-			Score: maths.RoundToN(float64(tmp.score), 4),
+			Score: float64(tmp.score),
 			Freq:  int64(tmp.freq),
 		}
 	}
