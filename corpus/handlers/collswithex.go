@@ -155,6 +155,7 @@ func mkEmptyResult() (<-chan rdb.WorkerResult, error) {
 // @Param        measure query string false "a collocation measure" enums(absFreq, logLikelihood, logDice, minSensitivity, mutualInfo, mutualInfo3, mutualInfoLogF, relFreq, tScore) default(logDice)
 // @Param        srchLeft query int false "left range for candidates searching; values must be greater or equal to 1 (1 stands for words right before the searched term)" default(5)
 // @Param        srchRight query int false "right range for candidates searching; values must be greater or equal to 1 (1 stands for words right after the searched term)" default(5)
+// @Param        srchRangeType query string false "position of the search range relative to the searched term (see /collocations)" enums(both, left, right) default(both)
 // @Param        srchAttr query string false "a positional attribute considered when collocations are calculated ()" default(lemma)
 // @Param        minCollFreq query int false " the minimum frequency that a collocate must have in the searched range." default(3)
 // @Param        maxItems query int false "maximum number of result items" default(20)
@@ -204,7 +205,7 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 				// Note: see the range below and note that the left context
 				// is published differently (as a positive number) in contrast
 				// with the "internals" where a negative number is required
-				SrchRange:   [2]int{-collArgs.srchLeft, collArgs.srchRight},
+				SrchRange:   collArgs.srchRange,
 				MinFreq:     int64(collArgs.minCollFreq),
 				MinCorpFreq: int64(collArgs.minCorpFreq),
 				MaxItems:    util.Ternary(collArgs.minItems > collArgs.maxItems, collArgs.minItems, collArgs.maxItems),
@@ -241,7 +242,7 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 					// Note: see the range below and note that the left context
 					// is published differently (as a positive number) in contrast
 					// with the "internals" where a negative number is required
-					SrchRange:   [2]int{-collArgs.srchLeft, collArgs.srchRight},
+					SrchRange:   collArgs.srchRange,
 					MinFreq:     int64(collArgs.minCollFreq),
 					MinCorpFreq: int64(collArgs.minCorpFreq),
 					MaxItems:    collArgs.maxItems,
@@ -347,8 +348,8 @@ func (a *Actions) CollocationsExtended(ctx *gin.Context) {
 							// note - below, we can 'simple text match ==' as the
 							// inserted value is always an exact value and not a pattern
 							CollQuery:         fmt.Sprintf("[%s==\"%s\"]", srchAttr, escapedWord),
-							CollLftCtx:        -collArgs.srchLeft,
-							CollRgtCtx:        collArgs.srchRight,
+							CollLftCtx:        collArgs.srchRange[0],
+							CollRgtCtx:        collArgs.srchRange[1],
 							Attrs:             corpusConf.PosAttrs.GetIDs(),
 							ShowStructs:       []string{}, // TODO
 							ShowRefs:          corpusConf.ConcTextPropsAttrs(),
