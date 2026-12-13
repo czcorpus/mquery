@@ -198,6 +198,12 @@ type CalcCollFreqDataArgs struct {
 
 // --------------
 
+type CorpusRegistryArgs struct {
+	CorpusPath string
+}
+
+// --------------
+
 type TextTypeNormsArgs struct {
 	CorpusPath string
 	StructAttr string

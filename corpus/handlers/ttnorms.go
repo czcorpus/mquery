@@ -19,6 +19,7 @@
 package handlers
 
 import (
+	"github.com/czcorpus/mquery/corpus"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
@@ -26,6 +27,54 @@ import (
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
 )
+
+// CorpusRegistry godoc
+// @Summary      CorpusRegistry
+// @Description  Provides corpus configuration values (Manatee registry file items) needed by clients
+// @Description  working with the corpus in detail (e.g. KonText): corpus-level keys (ATTRLIST, STRUCTATTRLIST,
+// @Description  DEFAULTATTR, FULLREF, SUBCORPATTRS,...) and keys of all the positional attributes, structures
+// @Description  and structural attributes (e.g. `lemma.LABEL`, `doc.title.MULTISEP`). Empty values are omitted;
+// @Description  server-side paths are not exported.
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus"
+// @Success      200 {object} results.CorpusRegistry
+// @Router       /registry/{corpusId} [get]
+func (a *Actions) CorpusRegistry(ctx *gin.Context) {
+	corpusID := ctx.Param("corpusId")
+	if a.conf.GetCorp(corpusID) == nil {
+		uniresp.RespondWithErrorJSON(ctx, corpus.ErrNotFound, http.StatusNotFound)
+		return
+	}
+	if !a.canAccessCorpusOrFail(ctx, corpusID) {
+		return
+	}
+	wait, err := a.radapter.PublishQuery(
+		rdb.Query{
+			Func: "corpusRegistry",
+			Args: rdb.CorpusRegistryArgs{
+				CorpusPath: a.conf.GetRegistryPath(corpusID),
+			},
+		},
+		GetCTXStoredTimeout(ctx),
+	)
+	if err != nil {
+		uniresp.WriteJSONErrorResponse(
+			ctx.Writer,
+			uniresp.NewActionErrorFrom(err),
+			http.StatusInternalServerError,
+		)
+		return
+	}
+	rawResult := <-wait
+	if ok := HandleWorkerError(ctx, rawResult); !ok {
+		return
+	}
+	result, ok := TypedOrRespondError[results.CorpusRegistry](ctx, rawResult)
+	if !ok {
+		return
+	}
+	uniresp.WriteJSONResponse(ctx.Writer, result)
+}
 
 // TextTypesNorms godoc
 // @Summary      TextTypesNorms

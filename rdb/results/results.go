@@ -566,6 +566,34 @@ func (res CorpusInfo) MarshalJSON() ([]byte, error) {
 
 // -----------------
 
+// CorpusRegistry contains corpus configuration values (registry file items)
+type CorpusRegistry struct {
+	Registry map[string]string `json:"registry"`
+	Error    error             `json:"error,omitempty"`
+}
+
+func (res CorpusRegistry) Err() error {
+	return res.Error
+}
+
+func (res CorpusRegistry) Type() rdb.ResultType {
+	return rdb.ResultTypeCorpusRegistry
+}
+
+func (res CorpusRegistry) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Registry   map[string]string `json:"registry"`
+		ResultType rdb.ResultType    `json:"resultType"`
+		Error      error             `json:"error,omitempty"`
+	}{
+		Registry:   res.Registry,
+		ResultType: res.Type(),
+		Error:      res.Error,
+	})
+}
+
+// ----------------------------
+
 type TextTypeNorms struct {
 	Sizes map[string]int64 `json:"sizes"`
 	Error error            `json:"error,omitempty"`

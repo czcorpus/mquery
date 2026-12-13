@@ -129,6 +129,9 @@ func (api *apiServer) Start(ctx context.Context) {
 		"/info/:corpusId", ceActions.CorpusInfo)
 
 	engine.GET(
+		"/registry/:corpusId", ceActions.CorpusRegistry)
+
+	engine.GET(
 		"/corplist", ceActions.Corplist)
 
 	engine.GET(
