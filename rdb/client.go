@@ -198,6 +198,20 @@ type CalcCollFreqDataArgs struct {
 
 // --------------
 
+// CreateSubcorpusArgs specifies a new saved subcorpus. Either Structure
+// and StructQuery (fast, structures matching the query) or Ops (positions of
+// concordance lines) must be defined.
+type CreateSubcorpusArgs struct {
+	CorpusPath  string
+	SubcPath    string
+	Structure   string
+	StructQuery string
+	Ops         []concops.Op
+	Replace     bool
+}
+
+// --------------
+
 type CorpusRegistryArgs struct {
 	CorpusPath string
 }

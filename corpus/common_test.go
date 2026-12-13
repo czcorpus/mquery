@@ -89,3 +89,17 @@ func TestReadSavedSubcorpusInfoInvalid(t *testing.T) {
 	_, err = ReadSavedSubcorpusInfo(filepath.Join(t.TempDir(), "missing.subc"))
 	assert.Error(t, err)
 }
+
+func TestIsValidSavedSubcorpusID(t *testing.T) {
+	assert.True(t, IsValidSavedSubcorpusID("ab"))
+	assert.True(t, IsValidSavedSubcorpusID("Abc_12-x"))
+	assert.False(t, IsValidSavedSubcorpusID("a"))
+	assert.False(t, IsValidSavedSubcorpusID(""))
+	assert.False(t, IsValidSavedSubcorpusID("../etc"))
+	assert.False(t, IsValidSavedSubcorpusID("ab/cd"))
+	assert.False(t, IsValidSavedSubcorpusID("ab.cd"))
+}
+
+func TestSavedSubcorpusPath(t *testing.T) {
+	assert.Equal(t, "/subc/ab/abcdef/data.subc", SavedSubcorpusPath("/subc", "abcdef"))
+}

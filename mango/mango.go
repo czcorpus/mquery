@@ -161,6 +161,33 @@ func CompileSubcFreqs(corpusPath, subcPath, attr string) error {
 	return nil
 }
 
+// CreateSubcorpusByStruct creates a subcorpus file `outPath` containing
+// all the structures `structName` matching `query` (e.g. `txtype="fiction"`).
+// If no structure matches, no file is created and `false` is returned.
+func CreateSubcorpusByStruct(corpusPath, outPath, structName, query string) (bool, error) {
+	var cs cStrings
+	defer cs.free()
+	ans := C.create_subcorpus_by_struct(
+		cs.new(corpusPath), cs.new(outPath), cs.new(structName), cs.new(query))
+	if err := importErr(ans.err, ans.errOp, ans.errOpKind); err != nil {
+		return false, err
+	}
+	return ans.created != 0, nil
+}
+
+// CreateSubcorpusByConc creates a subcorpus file `outPath` containing
+// the positions of all the lines of a concordance. For an empty
+// concordance, no file is created and `false` is returned.
+func CreateSubcorpusByConc(corpusPath, outPath string, ops []concops.Op) (bool, error) {
+	var cs cStrings
+	defer cs.free()
+	ans := C.create_subcorpus_by_conc(cs.new(corpusPath), cs.new(outPath), concSpecToC(ops, &cs))
+	if err := importErr(ans.err, ans.errOp, ans.errOpKind); err != nil {
+		return false, err
+	}
+	return ans.created != 0, nil
+}
+
 func GetConcordance(
 	corpusPath, subcPath string,
 	ops []concops.Op,

@@ -191,6 +191,15 @@ func (w *Worker) runQueryProtected(query rdb.Query) (ansErr error) {
 			ansErr = w.publishResult(results.CollFreqData{Error: err}, query, t0)
 			return
 		}
+	case rdb.CreateSubcorpusArgs:
+		ans := w.createSubcorpus(tArgs)
+		if ans.Error != nil {
+			ans.Error = wrapError(ans.Error)
+		}
+		if err := w.publishResult(ans, query, t0); err != nil {
+			ansErr = w.publishResult(results.CreateSubcorpus{Error: err}, query, t0)
+			return
+		}
 	case rdb.CorpusRegistryArgs:
 		ans := w.corpusRegistry(tArgs)
 		if ans.Error != nil {

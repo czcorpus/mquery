@@ -566,6 +566,26 @@ func (res CorpusInfo) MarshalJSON() ([]byte, error) {
 
 // -----------------
 
+// CreateSubcorpus describes a newly created saved subcorpus
+type CreateSubcorpus struct {
+	// Empty is true if no position matched the subcorpus specification
+	// (no subcorpus has been created in such case)
+	Empty     bool  `json:"empty"`
+	Size      int64 `json:"size"`
+	NumRanges int64 `json:"numRanges"`
+	Error     error `json:"error,omitempty"`
+}
+
+func (res CreateSubcorpus) Err() error {
+	return res.Error
+}
+
+func (res CreateSubcorpus) Type() rdb.ResultType {
+	return rdb.ResultTypeCreateSubcorpus
+}
+
+// -----------------
+
 // CorpusRegistry contains corpus configuration values (registry file items)
 type CorpusRegistry struct {
 	Registry map[string]string `json:"registry"`
