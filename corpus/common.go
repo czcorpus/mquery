@@ -27,6 +27,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -72,11 +73,26 @@ func OpenSplitCorpus(subcBaseDir, corpPath string) (*SplitCorpus, error) {
 
 // --------------- saved subcorpus ----------------------------
 
+var savedSubcIDRegexp = regexp.MustCompile(`^[A-Za-z0-9_-]{2,}$`)
+
+// IsValidSavedSubcorpusID tests whether an ID can be used
+// as an identifier of a saved subcorpus (it is also a directory name)
+func IsValidSavedSubcorpusID(subcID string) bool {
+	return savedSubcIDRegexp.MatchString(subcID)
+}
+
+// SavedSubcorpusPath returns a path of a saved subcorpus file
+// (the same layout as used by KonText: `{baseDir}/{id[:2]}/{id}/data.subc`).
+// The subcID must be valid (see IsValidSavedSubcorpusID).
+func SavedSubcorpusPath(baseDir, subcID string) string {
+	return filepath.Join(baseDir, subcID[:2], subcID, "data.subc")
+}
+
 func CheckSavedSubcorpus(baseDir, corp, subcID string) (string, bool) {
 	if len(subcID) < 2 || strings.Contains(subcID, "..") || strings.ContainsRune(subcID, filepath.Separator) {
 		return subcID, false
 	}
-	path := filepath.Join(baseDir, subcID[:2], subcID, "data.subc")
+	path := SavedSubcorpusPath(baseDir, subcID)
 	isf, err := fs.IsFile(path)
 	if err != nil {
 		log.Error().Err(err).Msg("failed to check saved subcorpus path")

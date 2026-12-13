@@ -171,6 +171,17 @@ typedef struct CompileFrqRetVal {
     const char * err;
 } CompileFrqRetVal;
 
+typedef struct CreateSubcRetVal {
+    // created is 0 if the subcorpus would be empty (no file is created in such case)
+    int created;
+    const char * err;
+    // errOp is a 1-based index of an operation causing the error
+    // (0 = the error is not related to a concrete operation)
+    int errOp;
+    // errOpKind - see CONC_OP_ERR_* (relevant only if errOp > 0)
+    int errOpKind;
+} CreateSubcRetVal;
+
 typedef struct FreqsRetval {
     MVector words;
     MVector freqs;
@@ -288,6 +299,19 @@ CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop);
 ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, ConcSpec spec, ConcCacheArgs cc);
 
 CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath, const char* attr);
+
+/**
+ * Create a subcorpus file containing all the structures `structName` matching
+ * `query` (a structure attribute query as used in `<doc txtype="fiction" & ... />`).
+ */
+CreateSubcRetVal create_subcorpus_by_struct(
+    const char* corpusPath, const char* outPath, const char* structName, const char* query);
+
+/**
+ * Create a subcorpus file containing positions of all the concordance lines
+ * (incl. their KWICs). No concordance cache is used.
+ */
+CreateSubcRetVal create_subcorpus_by_conc(const char* corpusPath, const char* outPath, ConcSpec spec);
 
 void delete_str_vector(MVector v);
 

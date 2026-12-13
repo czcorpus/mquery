@@ -122,6 +122,12 @@ func (api *apiServer) Start(ctx context.Context) {
 	protectedRouter.DELETE(
 		"/split/:corpusId", ceActions.DeleteSplit)
 
+	protectedRouter.POST(
+		"/subcorpus/:corpusId/:subcorpusId", ceActions.CreateSubcorpus)
+
+	protectedRouter.DELETE(
+		"/subcorpus/:corpusId/:subcorpusId", ceActions.DeleteSubcorpus)
+
 	engine.POST(
 		"/subc-aux-data/:corpusId", ceActions.SubcAuxData)
 

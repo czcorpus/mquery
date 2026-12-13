@@ -448,6 +448,54 @@ CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath
     return ans;
 }
 
+CreateSubcRetVal create_subcorpus_by_struct(
+    const char* corpusPath, const char* outPath, const char* structName, const char* query
+) {
+    CreateSubcRetVal ans;
+    ans.created = 0;
+    ans.err = nullptr;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
+    Corpus* corp = nullptr;
+    try {
+        corp = new Corpus(string(corpusPath));
+        ans.created = create_subcorpus(outPath, corp, structName, query) ? 1 : 0;
+
+    } catch (std::exception &e) {
+        ans.err = strdup(e.what());
+    }
+    delete corp;
+    return ans;
+}
+
+CreateSubcRetVal create_subcorpus_by_conc(const char* corpusPath, const char* outPath, ConcSpec spec) {
+    CreateSubcRetVal ans;
+    ans.created = 0;
+    ans.err = nullptr;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
+    Corpus* corp = nullptr;
+    Concordance* conc = nullptr;
+    ConcCacheArgs cc;
+    memset(&cc, 0, sizeof(cc));
+    ConcCacheInfo info;
+    try {
+        corp = new Corpus(string(corpusPath));
+        conc = open_conc(corp, spec, cc, info);
+        if (conc->size() > 0) {
+            // (the same as KonText's subcorpus_from_conc)
+            ans.created = create_subcorpus(outPath, conc->RS(), nullptr) ? 1 : 0;
+        }
+
+    } catch (std::exception &e) {
+        ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
+    }
+    delete conc;
+    delete corp;
+    return ans;
+}
+
 /**
  * Manatee provides norms (sizes of structural attribute values) only for
  * single-level criteria starting with a structural attribute (for multi-level
@@ -1323,6 +1371,15 @@ CollsRetVal collocations(
         ans.corpusSize = corp->size();
         ans.concSize = conc->size();
         ans.searchSize = subc != nullptr ? subc->search_size() : corp->size();
+        if (subc != nullptr) {
+            // collocation statistics within a subcorpus require the subcorpus
+            // "frq" data which can be calculated on demand (once) - just like
+            // in case of word lists
+            PosAttr* pa = subc->get_attr(attrName); // owned by the subcorpus
+            if (freq_file_num_entries(pa->get_freqpath(), "frq") < 0) {
+                subc->compile_frq(attrName);
+            }
+        }
         collocs = new CollocItems(conc, string(attrName), sortFunCode, minfreq, minbgr, fromw, tow, maxitems);
         items = (CollItem*) malloc(maxitems * sizeof(CollItem));
         int i = 0;
