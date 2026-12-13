@@ -566,6 +566,31 @@ func (res CorpusInfo) MarshalJSON() ([]byte, error) {
 
 // -----------------
 
+// ConcDistribution describes positions of concordance lines within
+// equally sized parts (bins) of a corpus
+type ConcDistribution struct {
+	// Begs contains (for each bin) an index of the first concordance
+	// line located in the bin (0 if there is none) - as provided by Manatee
+	Begs []int64 `json:"begs"`
+	// Freqs contains numbers of concordance lines in the bins
+	Freqs    []int64 `json:"freqs"`
+	ConcSize int64   `json:"concSize"`
+	// ConcCacheStatus describes the concordance file cache usage
+	// (it is exported via an HTTP header, not in JSON)
+	ConcCacheStatus string `json:"-"`
+	Error           error  `json:"error,omitempty"`
+}
+
+func (res ConcDistribution) Err() error {
+	return res.Error
+}
+
+func (res ConcDistribution) Type() rdb.ResultType {
+	return rdb.ResultTypeConcDistribution
+}
+
+// -----------------
+
 // CorpRegions contains raw contents of corpus regions (alternating strings
 // and their classes) and values of reference attributes at a position
 type CorpRegions struct {

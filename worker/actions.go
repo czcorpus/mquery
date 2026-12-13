@@ -272,6 +272,23 @@ func (w *Worker) calcCollFreqData(args rdb.CalcCollFreqDataArgs) results.CollFre
 	return results.CollFreqData{}
 }
 
+func (w *Worker) concDistribution(args rdb.ConcDistributionArgs) results.ConcDistribution {
+	var ans results.ConcDistribution
+	ccUsage, ccArgs := w.prepareConcCache(
+		args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
+	distrib, err := mango.ConcDistribution(
+		args.CorpusPath, args.SubcPath, args.Ops, args.Resolution, ccArgs)
+	ans.ConcCacheStatus = w.finishConcCache(ccUsage, distrib.ConcCache)
+	if err != nil {
+		ans.Error = err
+		return ans
+	}
+	ans.Begs = distrib.Begs
+	ans.Freqs = distrib.Freqs
+	ans.ConcSize = distrib.ConcSize
+	return ans
+}
+
 func (w *Worker) corpRegions(args rdb.CorpRegionsArgs) results.CorpRegions {
 	var ans results.CorpRegions
 	data, err := mango.GetCorpRegions(

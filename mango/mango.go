@@ -148,6 +148,38 @@ func GetConcSize(corpusPath, subcPath string, ops []concops.Op, cache ConcCacheA
 	return ret, nil
 }
 
+// GoConcDistrib describes positions of concordance lines within equally
+// sized parts (bins) of a corpus (see Manatee's Concordance::distribution)
+type GoConcDistrib struct {
+	// Begs contains (for each bin) an index of the first concordance
+	// line located in the bin (0 if there is none)
+	Begs []int64
+	// Freqs contains numbers of concordance lines in the bins
+	Freqs     []int64
+	ConcSize  int64
+	ConcCache ConcCacheInfo
+}
+
+func ConcDistribution(
+	corpusPath, subcPath string, ops []concops.Op, resolution int, cache ConcCacheArgs,
+) (GoConcDistrib, error) {
+	var cs cStrings
+	defer cs.free()
+	ans := C.conc_distribution(
+		cs.new(corpusPath), cs.new(subcPath), concSpecToC(ops, &cs), C.int(resolution), cache.toC(&cs))
+	var ret GoConcDistrib
+	ret.ConcCache = importConcCacheInfo(ans.concCache)
+	if err := importErr(ans.err, ans.errOp, ans.errOpKind); err != nil {
+		return ret, err
+	}
+	defer C.delete_int_vector(ans.begs)
+	defer C.delete_int_vector(ans.freqs)
+	ret.Begs = IntVectorToSlice(GoVector{ans.begs})
+	ret.Freqs = IntVectorToSlice(GoVector{ans.freqs})
+	ret.ConcSize = int64(ans.concSize)
+	return ret, nil
+}
+
 func CompileSubcFreqs(corpusPath, subcPath, attr string) error {
 	var cs cStrings
 	defer cs.free()

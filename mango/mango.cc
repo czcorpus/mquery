@@ -425,6 +425,57 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, Co
     return ans;
 }
 
+ConcDistribRetval conc_distribution(
+    const char* corpusPath, const char* subcPath, ConcSpec spec, int resolution, ConcCacheArgs cc
+) {
+    ConcDistribRetval ans;
+    ans.begs = nullptr;
+    ans.freqs = nullptr;
+    ans.concSize = 0;
+    ans.err = nullptr;
+    ans.concCache.status = CONC_CACHE_NONE;
+    ans.concCache.err = nullptr;
+    ans.concCache.loadedOps = 0;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
+    Corpus* corp = nullptr;
+    SubCorpus* subc = nullptr;
+    Concordance* conc = nullptr;
+    vector<PosInt>* xbegs = new vector<PosInt>();
+    vector<PosInt>* xfreqs = new vector<PosInt>();
+    try {
+        if (resolution < 1) {
+            throw std::invalid_argument("resolution must be a positive number");
+        }
+        corp = new Corpus(string(corpusPath));
+        if (subcPath && *subcPath != '\0') {
+            subc = new SubCorpus(corp, subcPath);
+        }
+        conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ans.concCache);
+        ans.concSize = conc->size();
+        vector<int> vals(resolution, 0);
+        vector<int> begs(resolution, 0);
+        if (conc->size() > 0) {
+            // (the amplitude has no effect on non-normalized values)
+            conc->distribution(vals, begs, 101, false);
+        }
+        xbegs->assign(begs.begin(), begs.end());
+        xfreqs->assign(vals.begin(), vals.end());
+        ans.begs = xbegs;
+        ans.freqs = xfreqs;
+
+    } catch (std::exception &e) {
+        delete xbegs;
+        delete xfreqs;
+        ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
+    }
+    delete conc;
+    delete subc;
+    delete corp;
+    return ans;
+}
+
 CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath, const char* attr) {
     CompileFrqRetVal ans;
     ans.err = nullptr;

@@ -191,6 +191,15 @@ func (w *Worker) runQueryProtected(query rdb.Query) (ansErr error) {
 			ansErr = w.publishResult(results.CollFreqData{Error: err}, query, t0)
 			return
 		}
+	case rdb.ConcDistributionArgs:
+		ans := w.concDistribution(tArgs)
+		if ans.Error != nil {
+			ans.Error = wrapError(ans.Error)
+		}
+		if err := w.publishResult(ans, query, t0); err != nil {
+			ansErr = w.publishResult(results.ConcDistribution{Error: err}, query, t0)
+			return
+		}
 	case rdb.CorpRegionsArgs:
 		ans := w.corpRegions(tArgs)
 		if ans.Error != nil {

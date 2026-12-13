@@ -167,6 +167,22 @@ typedef struct ConcSizeRetVal {
     int errOpKind;
 } ConcSizeRetVal;
 
+/**
+ * ConcDistribRetval describes positions of concordance lines within
+ * equally sized parts (bins) of a corpus (see Manatee's Concordance::distribution).
+ * `begs` contains (for each bin) an index of the first concordance line located
+ * in the bin (0 if there is none), `freqs` contains numbers of lines in the bins.
+ */
+typedef struct ConcDistribRetval {
+    MVector begs;
+    MVector freqs;
+    PosInt concSize;
+    const char * err;
+    ConcCacheInfo concCache;
+    int errOp;
+    int errOpKind;
+} ConcDistribRetval;
+
 typedef struct CompileFrqRetVal {
     const char * err;
 } CompileFrqRetVal;
@@ -310,6 +326,9 @@ CorpusSizeRetrval get_corpus_size(const char* corpusPath);
 CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop);
 
 ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, ConcSpec spec, ConcCacheArgs cc);
+
+ConcDistribRetval conc_distribution(
+    const char* corpusPath, const char* subcPath, ConcSpec spec, int resolution, ConcCacheArgs cc);
 
 CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath, const char* attr);
 

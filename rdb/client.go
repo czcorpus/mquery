@@ -212,6 +212,19 @@ type CreateSubcorpusArgs struct {
 
 // --------------
 
+type ConcDistributionArgs struct {
+	CorpusPath string
+	SubcPath   string
+	Ops        []concops.Op
+	Resolution int
+
+	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
+	// the concordance cache for the given time
+	ConcCacheTTL time.Duration
+}
+
+// --------------
+
 type CorpRegionsArgs struct {
 	CorpusPath string
 	Attrs      []string

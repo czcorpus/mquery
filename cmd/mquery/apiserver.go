@@ -216,6 +216,11 @@ func (api *apiServer) Start(ctx context.Context) {
 		"/corp-regions/:corpusId", ceActions.CorpRegions)
 
 	engine.GET(
+		"/conc-distribution/:corpusId", ceActions.ConcDistribution)
+	engine.POST(
+		"/conc-distribution/:corpusId", ceActions.ConcDistribution)
+
+	engine.GET(
 		"/sentences/:corpusId", ceActions.Sentences)
 	engine.POST(
 		"/sentences/:corpusId", ceActions.Sentences)
