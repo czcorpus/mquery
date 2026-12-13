@@ -625,6 +625,71 @@ func GetCorpusConf(corpusPath string, prop string) (string, error) {
 	return C.GoString(ans.value), nil
 }
 
+// registryGlobalKeys are corpus-level configuration keys exported by GetCorpusRegistry
+var registryGlobalKeys = []string{
+	"NAME", "INFO", "ENCODING", "LANGUAGE", "LOCALE", "DEFAULTATTR", "ATTRLIST", "STRUCTLIST",
+	"STRUCTATTRLIST", "DOCSTRUCTURE", "FULLREF", "SHORTREF", "SUBCORPATTRS", "FREQTTATTRS",
+	"ALIGNED", "RIGHTTOLEFT", "NONWORDRE", "MAXCONTEXT", "MAXDETAIL", "WRAPDETAIL", "STRUCTCTX",
+	"TAGSETDOC", "DOCNORMS", "WPOSLIST", "LPOSLIST", "WSATTR",
+}
+
+// registryAttrKeys are configuration keys exported for each positional
+// and structural attribute (e.g. `lemma.LABEL`, `doc.title.MULTISEP`)
+var registryAttrKeys = []string{
+	"LABEL", "MULTIVALUE", "MULTISEP", "NUMERIC", "HIERARCHICAL", "TEXTBOXLENGTH",
+	"ATTRDOC", "ATTRDOCLABEL", "DYNAMIC", "FROMATTR", "DYNTYPE", "LOCALE",
+}
+
+// GetCorpusRegistry returns corpus configuration values ("registry file" items)
+// a client needs to work with the corpus: corpus-level keys and keys of all the
+// positional attributes, structures and structural attributes. Keys with empty
+// values and keys Manatee cannot resolve are omitted. Server-side paths (PATH,
+// SUBCBASE, ...) are not exported.
+func GetCorpusRegistry(corpusPath string) (map[string]string, error) {
+	var cs cStrings
+	defer cs.free()
+	corp := C.open_corpus(cs.new(corpusPath))
+	if corp.err != nil {
+		err := errors.New(C.GoString(corp.err))
+		defer C.free(unsafe.Pointer(corp.err))
+		return nil, err
+	}
+	defer C.close_corpus(corp.value)
+	ans := make(map[string]string)
+	get := func(key string) string {
+		var ks cStrings
+		defer ks.free()
+		v := C.get_corpus_conf(corp.value, ks.new(key))
+		if v.err != nil {
+			C.free(unsafe.Pointer(v.err))
+			return ""
+		}
+		return C.GoString(v.value)
+	}
+	for _, k := range registryGlobalKeys {
+		if v := get(k); v != "" {
+			ans[k] = v
+		}
+	}
+	items := make([]string, 0, 50)
+	for _, lst := range []string{ans["ATTRLIST"], ans["STRUCTLIST"], ans["STRUCTATTRLIST"]} {
+		for _, item := range strings.Split(lst, ",") {
+			if item = strings.TrimSpace(item); item != "" {
+				items = append(items, item)
+			}
+		}
+	}
+	for _, item := range items {
+		for _, k := range registryAttrKeys {
+			key := item + "." + k
+			if v := get(key); v != "" {
+				ans[key] = v
+			}
+		}
+	}
+	return ans, nil
+}
+
 func GetPosAttrSize(corpusPath string, name string) (int, error) {
 	var cs cStrings
 	defer cs.free()

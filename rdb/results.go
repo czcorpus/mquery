@@ -31,6 +31,7 @@ const (
 	ResultTypeFreqsML                  ResultType = "freqsML"
 	ResultTypeCorpusInfo               ResultType = "corpusInfo"
 	ResultTypeTextTypeNorms            ResultType = "textTypeNorms"
+	ResultTypeCorpusRegistry           ResultType = "corpusRegistry"
 	ResultTypeTokenContext             ResultType = "tokenContext"
 	ResultTypeTextTypesAvailValues     ResultType = "textTypesAvailValues"
 	ResultTypeWordList                 ResultType = "wordList"

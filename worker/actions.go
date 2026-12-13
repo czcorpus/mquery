@@ -272,6 +272,12 @@ func (w *Worker) calcCollFreqData(args rdb.CalcCollFreqDataArgs) results.CollFre
 	return results.CollFreqData{}
 }
 
+func (w *Worker) corpusRegistry(args rdb.CorpusRegistryArgs) results.CorpusRegistry {
+	var ans results.CorpusRegistry
+	ans.Registry, ans.Error = mango.GetCorpusRegistry(args.CorpusPath)
+	return ans
+}
+
 func (w *Worker) textTypeNorms(args rdb.TextTypeNormsArgs) results.TextTypeNorms {
 	var ans results.TextTypeNorms
 	norms, ok := w.normsCache.Get(args.CorpusPath, args.StructAttr)
