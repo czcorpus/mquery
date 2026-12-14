@@ -41,6 +41,8 @@ const (
 	dfltMaxTTLSecs        = 3600
 	dfltMaxConcSize       = 50_000_000
 	dfltSweepIntervalSecs = 60
+	dfltAsyncTTLSecs      = 600
+	dfltAsyncTimeLimit    = 600
 )
 
 // Conf configures the concordance file cache.
@@ -67,6 +69,16 @@ type Conf struct {
 
 	// SweepIntervalSecs specifies how often expired files are removed
 	SweepIntervalSecs int `json:"sweepIntervalSecs"`
+
+	// AsyncTTLSecs is the TTL of concordances calculated asynchronously
+	// (see the `async` argument of /concordance) in case the client
+	// does not request any TTL (async calculation always stores
+	// its result as other requests may wait for it)
+	AsyncTTLSecs int `json:"asyncTTLSecs"`
+
+	// AsyncTimeLimitSecs is the max. duration of an asynchronous
+	// concordance calculation
+	AsyncTimeLimitSecs int `json:"asyncTimeLimitSecs"`
 }
 
 func (conf *Conf) Enabled() bool {
@@ -75,6 +87,14 @@ func (conf *Conf) Enabled() bool {
 
 func (conf *Conf) MaxTTL() time.Duration {
 	return time.Duration(conf.MaxTTLSecs) * time.Second
+}
+
+func (conf *Conf) AsyncTTL() time.Duration {
+	return min(time.Duration(conf.AsyncTTLSecs)*time.Second, conf.MaxTTL())
+}
+
+func (conf *Conf) AsyncTimeLimit() time.Duration {
+	return time.Duration(conf.AsyncTimeLimitSecs) * time.Second
 }
 
 func (conf *Conf) SweepInterval() time.Duration {
@@ -112,6 +132,12 @@ func (conf *Conf) ValidateAndDefaults(confContext string) error {
 		log.Warn().
 			Int("value", conf.SweepIntervalSecs).
 			Msgf("`%s.sweepIntervalSecs` not set, using default", confContext)
+	}
+	if conf.AsyncTTLSecs <= 0 {
+		conf.AsyncTTLSecs = dfltAsyncTTLSecs
+	}
+	if conf.AsyncTimeLimitSecs <= 0 {
+		conf.AsyncTimeLimitSecs = dfltAsyncTimeLimit
 	}
 	return nil
 }

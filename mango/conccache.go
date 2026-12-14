@@ -39,6 +39,7 @@ const (
 	ConcCacheSkipSize    ConcCacheStatus = C.CONC_CACHE_SKIP_SIZE
 	ConcCacheSkipAligned ConcCacheStatus = C.CONC_CACHE_SKIP_ALIGNED
 	ConcCacheStoreFailed ConcCacheStatus = C.CONC_CACHE_STORE_FAILED
+	ConcCachePartial     ConcCacheStatus = C.CONC_CACHE_PARTIAL
 )
 
 // ConcCacheArgs specifies how the concordance cache should be used.
@@ -66,6 +67,12 @@ type ConcCacheArgs struct {
 	// (it is written as the file's mtime before the file is
 	// renamed to Path)
 	StoreExpiry time.Time
+
+	// PartialPath is a snapshot of a running asynchronous calculation
+	// of the query (see ConcCalc). It is loaded (as an incomplete
+	// concordance) only for a chain with just a query and only
+	// if none of the Load files can be loaded.
+	PartialPath string
 }
 
 // ConcCacheLoadPath is a cached concordance file representing
@@ -81,6 +88,7 @@ func (cc ConcCacheArgs) toC(cs *cStrings) C.ConcCacheArgs {
 		tmpPath:      cs.new(cc.TmpPath),
 		maxStoreSize: C.longlong(cc.MaxStoreSize),
 		storeExpiry:  C.longlong(cc.StoreExpiry.Unix()),
+		partialPath:  cs.new(cc.PartialPath),
 	}
 	if n := len(cc.Load); n > 0 {
 		paths := unsafe.Slice((**C.char)(cs.calloc(n, unsafe.Sizeof((*C.char)(nil)))), n)

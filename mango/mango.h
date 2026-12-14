@@ -43,6 +43,7 @@ typedef long long int PosInt;
 #define CONC_CACHE_SKIP_SIZE 4    // computed, not stored - too large
 #define CONC_CACHE_SKIP_ALIGNED 5 // computed, not stored - contains aligned data
 #define CONC_CACHE_STORE_FAILED 6 // computed, storing failed (see err)
+#define CONC_CACHE_PARTIAL 7      // loaded from a snapshot of a running calculation (an incomplete concordance)
 // note: with a partially loaded chain (ConcCacheInfo.loadedOps > 0),
 // the status describes what happened with the whole chain
 
@@ -110,6 +111,11 @@ typedef struct ConcCacheArgs {
     // storeExpiry is a UNIX timestamp set as the stored file's mtime
     // (the mtime encodes the expiration time of the file)
     PosInt storeExpiry;
+    // partialPath is a snapshot of a running calculation of the query
+    // (see conc_calc_snapshot); it is loaded (as an incomplete concordance)
+    // only for a chain with just a query and only if none of loadPaths
+    // can be loaded
+    const char * partialPath;
 } ConcCacheArgs;
 
 /**
@@ -331,6 +337,42 @@ CorpusSizeRetrval get_corpus_size(const char* corpusPath);
 CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop);
 
 ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, ConcSpec spec, ConcCacheArgs cc);
+
+/**
+ * Asynchronous calculation of a concordance of a query (a chain with just
+ * CONC_OP_QUERY). The calculation runs in Manatee's own thread:
+ *  1) conc_calc_start starts it,
+ *  2) conc_calc_snapshot (called repeatedly) saves the current state
+ *     of the concordance to `path` (via `tmpPath` + rename) and reports
+ *     its size,
+ *  3) conc_calc_store waits for the calculation and stores the complete
+ *     concordance to the cache (see ConcCacheArgs),
+ *  4) conc_calc_free releases the calculation (a running one is cancelled).
+ */
+typedef void* ConcCalcV;
+
+typedef struct ConcCalcStartRetval {
+    ConcCalcV value;
+    const char * err;
+    int errOp;
+    int errOpKind;
+} ConcCalcStartRetval;
+
+typedef struct ConcCalcProgress {
+    PosInt concSize;
+    PosInt fullSize;
+    int finished;
+    // err reports a failed snapshot (the calculation itself may continue)
+    const char * err;
+} ConcCalcProgress;
+
+ConcCalcStartRetval conc_calc_start(const char* corpusPath, const char* subcPath, ConcSpec spec);
+
+ConcCalcProgress conc_calc_snapshot(ConcCalcV calc, const char* tmpPath, const char* path);
+
+ConcCacheInfo conc_calc_store(ConcCalcV calc, ConcSpec spec, ConcCacheArgs cc);
+
+void conc_calc_free(ConcCalcV calc);
 
 ConcDistribRetval conc_distribution(
     const char* corpusPath, const char* subcPath, ConcSpec spec, int resolution, ConcCacheArgs cc);

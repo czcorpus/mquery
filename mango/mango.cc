@@ -229,6 +229,79 @@ static Concordance* try_load_cached(
 }
 
 /**
+ * store_conc stores a (synced) concordance of the whole chain `spec`
+ * to the cache file cc.path (if requested and possible). The outcome
+ * is reported via `info`; any problem is non-fatal.
+ *
+ * New files are written to cc.tmpPath and atomically renamed to cc.path,
+ * so readers never see partial files.
+ */
+static void store_conc(
+    Concordance* conc,
+    const ConcSpec &spec,
+    const ConcCacheArgs &cc,
+    ConcCacheInfo &info
+) {
+    const bool useCache = cc.path != nullptr && *cc.path != '\0';
+    if (!useCache) {
+        return;
+    }
+    if (cc.maxStoreSize < 0) {
+        info.status = CONC_CACHE_MISS;
+        return;
+    }
+    if (conc->size() > cc.maxStoreSize) {
+        info.status = CONC_CACHE_SKIP_SIZE;
+        return;
+    }
+    // note: get_aligned() always contains also the main corpus
+    // (but not the corpora added via add_aligned() which are stored too)
+    std::vector<std::string> aligned;
+    conc->get_aligned(aligned);
+    bool hasAddedAligned = false;
+    for (int i = 0; i < spec.numOps; i++) {
+        if (spec.ops[i].type == CONC_OP_FILTER_ALIGNED || spec.ops[i].type == CONC_OP_SWITCH_ALIGNED) {
+            hasAddedAligned = true;
+        }
+    }
+    if (aligned.size() > 1 || hasAddedAligned) {
+        // loading aligned data requires Manatee to resolve aligned corpora
+        // by their names (registry) which MQuery does not rely on
+        info.status = CONC_CACHE_SKIP_ALIGNED;
+        return;
+    }
+    if (cc.tmpPath == nullptr || *cc.tmpPath == '\0') {
+        info.status = CONC_CACHE_STORE_FAILED;
+        set_cache_err(info, "missing temporary path for storing concordance");
+        return;
+    }
+    try {
+        conc->save(cc.tmpPath);
+        // the mtime must be set before the file becomes visible under
+        // its final name - otherwise a concurrent cleanup could consider
+        // the fresh file expired
+        struct timespec times[2];
+        times[0].tv_sec = cc.storeExpiry;
+        times[0].tv_nsec = 0;
+        times[1] = times[0];
+        if (utimensat(AT_FDCWD, cc.tmpPath, times, 0) != 0) {
+            throw std::runtime_error(
+                string("failed to set expiry of ") + cc.tmpPath + ": " + strerror(errno));
+        }
+        if (rename(cc.tmpPath, cc.path) != 0) {
+            throw std::runtime_error(
+                string("failed to rename ") + cc.tmpPath + ": " + strerror(errno));
+        }
+        info.status = CONC_CACHE_STORED;
+
+    } catch (std::exception &e) {
+        unlink(cc.tmpPath);
+        info.status = CONC_CACHE_STORE_FAILED;
+        set_cache_err(info, string("failed to store concordance: ") + e.what());
+    }
+}
+
+/**
  * open_conc returns a synced concordance defined by a chain of operations.
  * The longest cached prefix of the chain (see cc.loadPaths) is loaded
  * and only the remaining operations are applied. Then the concordance
@@ -278,6 +351,22 @@ static Concordance* open_conc(
         info.status = CONC_CACHE_HIT;
         return conc;
     }
+    // a snapshot of a running calculation is usable only for the query
+    // itself as all the other operations require a complete concordance
+    if (conc == nullptr && spec.numOps == 1
+            && cc.partialPath != nullptr && *cc.partialPath != '\0') {
+        try {
+            conc = new Concordance(corp, cc.partialPath);
+            info.loadedOps = 1;
+            info.status = CONC_CACHE_PARTIAL;
+            return conc;
+
+        } catch (std::exception &e) {
+            // e.g. the calculation has just finished and removed the snapshot
+            // (and the complete concordance has expired in the meantime)
+            set_cache_err(info, string("failed to load concordance snapshot: ") + e.what());
+        }
+    }
     if (conc == nullptr) {
         try {
             conc = new Concordance(
@@ -307,64 +396,119 @@ static Concordance* open_conc(
         }
     }
 
-    const bool useCache = cc.path != nullptr && *cc.path != '\0';
-    if (!useCache) {
-        return conc;
+    store_conc(conc, spec, cc, info);
+    return conc;
+}
+
+
+/**
+ * ConcCalc is a running (asynchronous) calculation of a concordance
+ * of a query (the first operation of a chain). Manatee evaluates
+ * the query in its own thread so the concordance grows while
+ * the calculation is checked via conc_calc_snapshot.
+ */
+struct ConcCalc {
+    Corpus* corp;
+    SubCorpus* subc;
+    Concordance* conc;
+};
+
+static void conc_calc_delete(ConcCalc* calc) {
+    if (calc == nullptr) {
+        return;
     }
-    if (cc.maxStoreSize < 0) {
-        info.status = CONC_CACHE_MISS;
-        return conc;
-    }
-    if (conc->size() > cc.maxStoreSize) {
-        info.status = CONC_CACHE_SKIP_SIZE;
-        return conc;
-    }
-    // note: get_aligned() always contains also the main corpus
-    // (but not the corpora added via add_aligned() which are stored too)
-    std::vector<std::string> aligned;
-    conc->get_aligned(aligned);
-    bool hasAddedAligned = false;
-    for (int i = 0; i < spec.numOps; i++) {
-        if (spec.ops[i].type == CONC_OP_FILTER_ALIGNED || spec.ops[i].type == CONC_OP_SWITCH_ALIGNED) {
-            hasAddedAligned = true;
-        }
-    }
-    if (aligned.size() > 1 || hasAddedAligned) {
-        // loading aligned data requires Manatee to resolve aligned corpora
-        // by their names (registry) which MQuery does not rely on
-        info.status = CONC_CACHE_SKIP_ALIGNED;
-        return conc;
-    }
-    if (cc.tmpPath == nullptr || *cc.tmpPath == '\0') {
-        info.status = CONC_CACHE_STORE_FAILED;
-        set_cache_err(info, "missing temporary path for storing concordance");
-        return conc;
-    }
+    delete calc->conc; // note: Manatee cancels a running calculation thread
+    delete calc->subc;
+    delete calc->corp;
+    delete calc;
+}
+
+ConcCalcStartRetval conc_calc_start(const char* corpusPath, const char* subcPath, ConcSpec spec) {
+    ConcCalcStartRetval ans;
+    ans.value = nullptr;
+    ans.err = nullptr;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
+    ConcCalc* calc = new ConcCalc{nullptr, nullptr, nullptr};
     try {
-        conc->save(cc.tmpPath);
-        // the mtime must be set before the file becomes visible under
-        // its final name - otherwise a concurrent cleanup could consider
-        // the fresh file expired
-        struct timespec times[2];
-        times[0].tv_sec = cc.storeExpiry;
-        times[0].tv_nsec = 0;
-        times[1] = times[0];
-        if (utimensat(AT_FDCWD, cc.tmpPath, times, 0) != 0) {
-            throw std::runtime_error(
-                string("failed to set expiry of ") + cc.tmpPath + ": " + strerror(errno));
+        if (spec.numOps != 1 || spec.ops == nullptr || spec.ops[0].type != CONC_OP_QUERY) {
+            throw ConcOpError(1, CONC_OP_ERR_GENERAL, "asynchronous calculation requires a chain with just a query");
         }
-        if (rename(cc.tmpPath, cc.path) != 0) {
-            throw std::runtime_error(
-                string("failed to rename ") + cc.tmpPath + ": " + strerror(errno));
+        const ConcOp &queryOp = spec.ops[0];
+        calc->corp = new Corpus(string(corpusPath));
+        if (subcPath && *subcPath != '\0') {
+            calc->subc = new SubCorpus(calc->corp, subcPath);
         }
-        info.status = CONC_CACHE_STORED;
+        Corpus* corp = calc->subc != nullptr ? calc->subc : calc->corp;
+        try {
+            if (queryOp.s1 != nullptr && *queryOp.s1 != '\0') {
+                corp->set_default_attr(queryOp.s1);
+            }
+            calc->conc = new Concordance(
+                corp, corp->filter_query(eval_cqpquery(str_or_empty(queryOp.q).c_str(), corp)));
+
+        } catch (EvalQueryException &e) {
+            throw ConcOpError(1, CONC_OP_ERR_CQL, e.what());
+
+        } catch (std::exception &e) {
+            throw ConcOpError(1, CONC_OP_ERR_GENERAL, e.what());
+        }
+        ans.value = calc;
 
     } catch (std::exception &e) {
-        unlink(cc.tmpPath);
+        conc_calc_delete(calc);
+        ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
+    }
+    return ans;
+}
+
+ConcCalcProgress conc_calc_snapshot(ConcCalcV calcV, const char* tmpPath, const char* path) {
+    ConcCalc* calc = static_cast<ConcCalc*>(calcV);
+    ConcCalcProgress ans;
+    ans.err = nullptr;
+    // `finished` must be read before saving - the saved file then contains
+    // at least everything the reported status says (a concurrently finished
+    // calculation may be reported as unfinished but never vice versa)
+    ans.finished = calc->conc->finished() ? 1 : 0;
+    try {
+        if (ans.finished) {
+            calc->conc->sync();
+        }
+        calc->conc->save(tmpPath, false, !ans.finished);
+        if (rename(tmpPath, path) != 0) {
+            throw std::runtime_error(
+                string("failed to rename ") + tmpPath + ": " + strerror(errno));
+        }
+
+    } catch (std::exception &e) {
+        unlink(tmpPath);
+        ans.err = strdup(e.what());
+    }
+    ans.concSize = calc->conc->size();
+    ans.fullSize = calc->conc->fullsize();
+    return ans;
+}
+
+ConcCacheInfo conc_calc_store(ConcCalcV calcV, ConcSpec spec, ConcCacheArgs cc) {
+    ConcCalc* calc = static_cast<ConcCalc*>(calcV);
+    ConcCacheInfo info;
+    info.status = CONC_CACHE_NONE;
+    info.err = nullptr;
+    info.loadedOps = 0;
+    try {
+        calc->conc->sync();
+        store_conc(calc->conc, spec, cc, info);
+
+    } catch (std::exception &e) {
         info.status = CONC_CACHE_STORE_FAILED;
         set_cache_err(info, string("failed to store concordance: ") + e.what());
     }
-    return conc;
+    return info;
+}
+
+void conc_calc_free(ConcCalcV calcV) {
+    conc_calc_delete(static_cast<ConcCalc*>(calcV));
 }
 
 

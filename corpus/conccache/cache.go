@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -41,6 +42,7 @@ const (
 	// of operations tested when looking for a cached concordance
 	MaxPrefixProbes = 8
 	tmpInfix        = ".conc.tmp."
+	partialSuffix   = ".conc.partial"
 )
 
 // Key returns an identifier of a concordance determined by a corpus,
@@ -111,6 +113,14 @@ type Request struct {
 	MaxStoreSize int64
 	StoreExpiry  time.Time
 	ttl          time.Duration
+
+	// PartialPath is a path of a snapshot of an asynchronous calculation
+	// of the chain (set only for a chain with just a query)
+	PartialPath string
+
+	// PartialTmpPath is a unique path a new snapshot is first
+	// written to (and then renamed to PartialPath)
+	PartialTmpPath string
 }
 
 // corpusVersion returns an identifier of the current state of
@@ -222,16 +232,37 @@ func (c *Cache) Prepare(corpusPath, subcPath string, ops []concops.Op, ttl time.
 			ans.Load = append(ans.Load, LoadCandidate{Path: path, PrefixLen: prefixLen})
 		}
 	}
+	if len(ops) == 1 {
+		ans.PartialPath = strings.TrimSuffix(ans.Path, fileSuffix) + partialSuffix
+		tmpPath, err := mkTmpPath(ans.Path)
+		if err != nil {
+			return Request{}, err
+		}
+		ans.PartialTmpPath = tmpPath + ".partial"
+	}
 	if ttl > 0 {
 		ans.MaxStoreSize = c.conf.MaxConcSize
 		ans.StoreExpiry = now.Add(ttl)
-		rnd := make([]byte, 6)
-		if _, err := rand.Read(rnd); err != nil {
-			return Request{}, fmt.Errorf("failed to generate tmp file name: %w", err)
+		if ans.TmpPath, err = mkTmpPath(ans.Path); err != nil {
+			return Request{}, err
 		}
-		ans.TmpPath = fmt.Sprintf("%s.tmp.%d.%s", ans.Path, os.Getpid(), hex.EncodeToString(rnd))
 	}
 	return ans, nil
+}
+
+// mkTmpPath creates a unique temporary path for a cache file
+// (the path contains `tmpInfix` so leftovers are swept)
+func mkTmpPath(path string) (string, error) {
+	rnd := make([]byte, 6)
+	if _, err := rand.Read(rnd); err != nil {
+		return "", fmt.Errorf("failed to generate tmp file name: %w", err)
+	}
+	return fmt.Sprintf("%s.tmp.%d.%s", path, os.Getpid(), hex.EncodeToString(rnd)), nil
+}
+
+// Conf returns the cache configuration
+func (c *Cache) Conf() *Conf {
+	return c.conf
 }
 
 // OnHit should be called once a cached file was used (loadedOps is the

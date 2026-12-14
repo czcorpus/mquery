@@ -41,6 +41,9 @@ const (
 	StatusSkippedAlign  Status = "skipped; reason=aligned"
 	StatusStoreFailed   Status = "error; reason=store-failed"
 	StatusPrepareFailed Status = "error; reason=cache-unavailable"
+	// StatusPartial - a snapshot of a running asynchronous
+	// calculation has been used (an incomplete concordance)
+	StatusPartial Status = "partial"
 )
 
 // ParseTTL parses the value of the MQuery-Conc-Cache request header.

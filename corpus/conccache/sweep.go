@@ -120,6 +120,12 @@ func (c *Cache) Sweep(now time.Time) (SweepStats, error) {
 				if now.Sub(changeTime(info)) > tmpFileMaxAge && removeFile(path) {
 					stats.RemovedTmp++
 				}
+			case strings.HasSuffix(entry.Name(), partialSuffix):
+				// a snapshot of an asynchronous calculation - normally removed
+				// once the calculation finishes; leftovers are from failed workers
+				if now.Sub(changeTime(info)) > tmpFileMaxAge && removeFile(path) {
+					stats.RemovedTmp++
+				}
 			case strings.HasSuffix(entry.Name(), fileSuffix):
 				if info.ModTime().Before(now) {
 					if removeFile(path) {

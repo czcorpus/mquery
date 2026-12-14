@@ -379,3 +379,43 @@ func TestPreparePrefixes(t *testing.T) {
 	assert.WithinDuration(t, future, info.ModTime(), 5*time.Second)
 	require.NoError(t, cache.OnHit(req3, 3)) // not among candidates => noop
 }
+
+func TestPreparePartialPaths(t *testing.T) {
+	cache, regPath, _ := testEnv(t)
+	req, err := cache.Prepare(regPath, "", concops.FromQuery("[]"), 0)
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimSuffix(req.Path, fileSuffix)+partialSuffix, req.PartialPath)
+	assert.Contains(t, req.PartialTmpPath, tmpInfix) // leftovers are swept as tmp files
+	assert.Equal(t, filepath.Dir(req.PartialPath), filepath.Dir(req.PartialTmpPath))
+
+	positive := true
+	req, err = cache.Prepare(regPath, "", []concops.Op{
+		{Op: concops.OpQuery, Q: "[]"},
+		{Op: concops.OpFilter, Positive: &positive, Q: `[word="x"]`, From: "-1", To: "1"},
+	}, 0)
+	require.NoError(t, err)
+	assert.Empty(t, req.PartialPath) // only a plain query can be calculated asynchronously
+	assert.Empty(t, req.PartialTmpPath)
+}
+
+func TestSweepPartial(t *testing.T) {
+	cache, _, _ := testEnv(t)
+	dir := filepath.Join(cache.conf.Dir, "testcorp")
+	require.NoError(t, os.MkdirAll(dir, 0755))
+	now := time.Now()
+	// a snapshot of a running calculation has mtime = the time of the snapshot
+	// (i.e. "expired" by the regular cache file rules) and must be kept
+	partial := filepath.Join(dir, "a-v.conc.partial")
+	writeCacheFile(t, partial, 10, now.Add(-time.Second))
+
+	stats, err := cache.Sweep(now)
+	require.NoError(t, err)
+	assert.Equal(t, 0, stats.RemovedExpired+stats.RemovedTmp)
+	assert.FileExists(t, partial)
+
+	// a leftover of a crashed calculation
+	stats, err = cache.Sweep(now.Add(tmpFileMaxAge + time.Minute))
+	require.NoError(t, err)
+	assert.Equal(t, 1, stats.RemovedTmp)
+	assert.NoFileExists(t, partial)
+}

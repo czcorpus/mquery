@@ -113,6 +113,7 @@ type concordanceReq struct {
 	NoShuffle     flagArg    `form:"noShuffle" json:"noShuffle"`
 	ShowMarkup    flagArg    `form:"showMarkup" json:"showMarkup"`
 	ShowTextProps int        `form:"showTextProps" json:"showTextProps"`
+	Async         flagArg    `form:"async" json:"async"`
 	kwicViewArgs
 } // @name ConcordanceRequest
 
@@ -194,6 +195,7 @@ func parseCollRange(rng string) (int, int, error) {
 // @Param        coll query string false "Optional collocate query (CQL)"
 // @Param        collRange query string false "Specifies where to search the collocate. I.e. this only applies if the `coll` is filled. Format: left,right where negative numbers are on the left side of the KWIC."
 // @Param        noShuffle query int false "if 1, then the order of matches will be the same as in the source corpus (applies only to `q`; with `ops`, lines are never shuffled implicitly)"
+// @Param        async query int false "(kwiclines only) if 1, the concordance is calculated asynchronously: the response is returned once the requested lines are available (with `finished: false` and the current `concSize`) and the rest is calculated in the background (see /conc-calc-status). It applies only to a plain query (a chain with just the `query` operation) without shuffling and with the concordance cache enabled; otherwise it is ignored." enums(0,1) default(0)
 // @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`; capped by the server configuration). A cached concordance (if any) is used even without this header. The response header of the same name reports what happened (`hit`, `miss`, `stored`, `skipped; reason=...`, `disabled`)."
 // @Success      200 {object} results.ConcordanceResponse
 // @Success      200 {string} text/markdown
@@ -260,6 +262,7 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 				MaxContext:        args.ContextWidth,
 				Shuffle:           queryProps.plainQuery && !bool(args.NoShuffle),
 				ViewContextStruct: contextStruct,
+				Async:             bool(args.Async) && args.Format == concFormatKWICLines,
 			}
 		},
 		func(cArgs *rdb.ConcordanceArgs) error {
