@@ -189,6 +189,9 @@ func (api *apiServer) Start(ctx context.Context) {
 	engine.POST(
 		"/word-list/:corpusId", ceActions.WordList)
 
+	engine.POST(
+		"/keywords/:corpusId", ceActions.Keywords)
+
 	engine.GET(
 		"/collocations/:corpusId", ceActions.Collocations)
 	engine.POST(

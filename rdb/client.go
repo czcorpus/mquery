@@ -103,6 +103,25 @@ type WordListArgs struct {
 
 // --------------
 
+type KeywordsArgs struct {
+	CorpusPath      string
+	SubcPath        string
+	RefCorpusPath   string
+	RefSubcPath     string
+	Attr            string
+	Pattern         string
+	MinFreq         int64
+	MaxFreq         int64
+	ExcludeNonWords bool
+	MaxItems        int
+	ScoreType       string
+	FilterType      string
+	FilterMin       *float64
+	FilterMax       *float64
+}
+
+// --------------
+
 type CollocationsArgs struct {
 	CorpusPath string
 	SubcPath   string

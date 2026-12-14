@@ -785,3 +785,46 @@ func (res WordList) MarshalJSON() ([]byte, error) {
 		Error:      errStr,
 	})
 }
+
+// -----
+
+type KeywordsResponse struct {
+	Items      []mango.KeywordItem `json:"items"`
+	Attr       string              `json:"attr"`
+	ScoreType  string              `json:"scoreType"`
+	ResultType rdb.ResultType      `json:"resultType"`
+	Error      string              `json:"error,omitempty"`
+} // @name Keywords
+
+type Keywords struct {
+	Items     []mango.KeywordItem
+	Attr      string
+	ScoreType string
+	Error     error
+}
+
+func (res Keywords) Err() error {
+	return res.Error
+}
+
+func (res Keywords) Type() rdb.ResultType {
+	return rdb.ResultTypeKeywords
+}
+
+func (res Keywords) MarshalJSON() ([]byte, error) {
+	var errStr string
+	if res.Error != nil {
+		errStr = res.Error.Error()
+	}
+	items := res.Items
+	if items == nil {
+		items = []mango.KeywordItem{} // gob transfers an empty slice as nil
+	}
+	return json.Marshal(KeywordsResponse{
+		Items:      items,
+		Attr:       res.Attr,
+		ScoreType:  res.ScoreType,
+		ResultType: res.Type(),
+		Error:      errStr,
+	})
+}

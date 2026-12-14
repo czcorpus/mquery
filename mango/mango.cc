@@ -1267,6 +1267,38 @@ static PosInt freq_file_num_entries(const string &freqPath, const char *frqType)
     return -1;
 }
 
+/**
+ * Make sure frequency data of the `frqType` type are available for the
+ * attribute and that they match the attribute lexicon.
+ * Whole-corpus "frq" is read from the reverse index (always consistent),
+ * all the other cases rely on precalculated files which may be missing
+ * or even belong to different data (e.g. a subcorpus created for a
+ * different corpus). Subcorpus "frq" data are calculated on demand (once),
+ * other types must be prepared via Manatee tools (mkstats).
+ * Note: error messages must not contain server paths.
+ */
+static void ensure_freq_data(SubCorpus* subc, PosAttr* pa, const char* attr, const char* frqType) {
+    if (!subc && strcmp(frqType, "frq") == 0) {
+        return;
+    }
+    PosInt numEntries = freq_file_num_entries(pa->get_freqpath(), frqType);
+    if (numEntries < 0 && subc && strcmp(frqType, "frq") == 0) {
+        subc->compile_frq(attr);
+        numEntries = freq_file_num_entries(pa->get_freqpath(), frqType);
+    }
+    if (numEntries < 0) {
+        throw WordListUserError(
+            string("frequency data '") + frqType + "' not available for attribute " + attr);
+    }
+    if (numEntries != pa->id_range()) {
+        throw WordListUserError(
+            string("frequency data '") + frqType + "' for attribute " + attr +
+            " do not match the attribute lexicon (" + to_string(numEntries) +
+            " vs. " + to_string(pa->id_range()) + " items)" +
+            (subc ? " - the subcorpus probably belongs to a different corpus" : ""));
+    }
+}
+
 static vector<string> split_wordlist_values(const char* values) {
     vector<string> ans;
     if (values == nullptr || *values == '\0') {
@@ -1379,31 +1411,7 @@ WordListRetval word_list(
         } catch (AttrNotFound &e) {
             throw WordListUserError(string("attribute not found: ") + attr);
         }
-        // Whole-corpus "frq" is read from the reverse index (always consistent),
-        // all the other cases rely on precalculated files which may be missing
-        // or even belong to different data (e.g. a subcorpus created for a
-        // different corpus).
-        // Note: error messages must not contain server paths.
-        if (subc || strcmp(sortBy, "frq") != 0) {
-            PosInt numEntries = freq_file_num_entries(pa->get_freqpath(), sortBy);
-            if (numEntries < 0 && subc && strcmp(sortBy, "frq") == 0) {
-                // subcorpus "frq" data can be calculated on demand (once),
-                // other types must be prepared via Manatee tools (mkstats)
-                subc->compile_frq(attr);
-                numEntries = freq_file_num_entries(pa->get_freqpath(), sortBy);
-            }
-            if (numEntries < 0) {
-                throw WordListUserError(
-                    string("frequency data '") + sortBy + "' not available for attribute " + attr);
-            }
-            if (numEntries != pa->id_range()) {
-                throw WordListUserError(
-                    string("frequency data '") + sortBy + "' for attribute " + attr +
-                    " do not match the attribute lexicon (" + to_string(numEntries) +
-                    " vs. " + to_string(pa->id_range()) + " items)" +
-                    (subc ? " - the subcorpus probably belongs to a different corpus" : ""));
-            }
-        }
+        ensure_freq_data(subc, pa, attr, sortBy);
         freq = pa->get_stat(sortBy);
         items = new vector<string>();
         vector<Frequency*> addfreqs;
@@ -1441,6 +1449,249 @@ WordListRetval word_list(
     delete freq;
     delete subc;
     delete corp;
+    return ans;
+}
+
+/**
+ * keywordItem is a keyword candidate. The `freqs` layout is the same
+ * as the one of CNC Manatee's Keyword (used by KonText): f1, f2, fpm1, fpm2,
+ * simple maths score, logL, chi2, DIN.
+ */
+struct keywordItem {
+    float score;
+    string str;
+    double freqs[8];
+};
+
+/**
+ * keywordItemCmp orders keywords by score (descending), frequency in the
+ * focus corpus (descending) and value (ascending) - just like CNC Manatee.
+ * Within a heap, the "largest" item (the front one) is the worst one.
+ */
+struct keywordItemCmp {
+    bool operator()(const keywordItem *a, const keywordItem *b) const {
+        if (a->score == b->score) {
+            if (a->freqs[0] == b->freqs[0]) return strcmp(a->str.c_str(), b->str.c_str()) < 0;
+            return a->freqs[0] > b->freqs[0];
+        }
+        return a->score > b->score;
+    }
+};
+
+static int keyword_score_index(const char* scoreType) {
+    if (scoreType == nullptr) return 4;
+    if (strcmp(scoreType, "logL") == 0) return 5;
+    if (strcmp(scoreType, "chi2") == 0) return 6;
+    if (strcmp(scoreType, "din") == 0) return 7;
+    return 4;
+}
+
+static string format_keyword_item(const keywordItem &item) {
+    std::ostringstream oss;
+    oss.precision(17);
+    oss << item.str;
+    for (int i = 0; i < 8; i++) {
+        oss << '\v';
+        if (std::isfinite(item.freqs[i])) {
+            oss << item.freqs[i];
+
+        } else {
+            oss << "nan";
+        }
+    }
+    return oss.str();
+}
+
+/**
+ * find_keywords is an equivalent of CNC Manatee's Keyword (as used by KonText),
+ * i.e. the plain Manatee's simple maths score extended by logL, chi2 and DIN scores,
+ * sorting by any of them and filtering by a score range. Only the `whitelist`
+ * values are considered.
+ */
+static void find_keywords(
+    Corpus* c1, Corpus* c2, PosAttr* wl1, PosAttr* wl2, float N, unsigned maxlen,
+    PosInt minfreq, PosInt maxfreq, const std::unordered_set<string> &whitelist,
+    const char* scoreType, const char* filterType, double filterMin, double filterMax,
+    vector<string> &out
+) {
+    const int sortIndex = keyword_score_index(scoreType);
+    const int filterIndex = keyword_score_index(filterType);
+    const float c1size = c1->search_size();
+    const float c2size = c2->search_size();
+    const float c12size = c1size + c2size;
+    unique_ptr<Frequency> stat1(wl1->get_stat("frq"));
+    unique_ptr<Frequency> stat2(wl2->get_stat("frq"));
+    unique_ptr<IdStrGenerator> sameCorpIt;
+    unique_ptr<WordListLeftJoin> joinIt;
+    if (c1->get_confpath() == c2->get_confpath()) {
+        sameCorpIt.reset(wl1->dump_str());
+
+    } else {
+        try {
+            joinIt.reset(new WordListLeftJoin(wl1->attr_path, wl2->attr_path));
+
+        } catch (FileAccessError &e) {
+            // note: the original message contains a server path
+            throw std::runtime_error(
+                "cannot compare different corpora - the attribute lexicons are not "
+                "available in the FSA format (required by Manatee to join lexicons)");
+        }
+    }
+    vector<keywordItem*> heap;
+    try {
+        while (sameCorpIt ? !sameCorpIt->end() : !joinIt->end()) {
+            string str;
+            int id1, id2;
+            if (sameCorpIt) {
+                str = sameCorpIt->getStr();
+                id1 = id2 = sameCorpIt->getId();
+                sameCorpIt->next();
+
+            } else {
+                joinIt->next(str, id1, id2);
+            }
+            // note: the types and expressions below must stay the same as in
+            // CNC Manatee to produce identical values
+            NumOfPos f1 = stat1->freq(id1);
+            NumOfPos f2 = id2 == -1 ? 0 : stat2->freq(id2);
+            if (minfreq && f1 < minfreq)
+                continue;
+            if (maxfreq && f1 > maxfreq)
+                continue;
+            if (whitelist.find(str) == whitelist.end())
+                continue;
+            float fpm1 = f1 * 1000000 / c1size;
+            float fpm2 = f2 * 1000000 / c2size;
+            double e1 = c1size * (f1 + f2) / c12size;
+            double e2 = c2size * (f1 + f2) / c12size;
+            double freqs[8];
+            freqs[0] = f1; freqs[1] = f2;
+            freqs[2] = fpm1; freqs[3] = fpm2;
+            freqs[4] = (fpm1 + N) / (fpm2 + N);
+            freqs[5] = 2 * (f1*log(f1/e1) + f2*log(f2/e2));
+            freqs[6] = (f1-e1)*(f1-e1)/e1 + (f2-e2)*(f2-e2)/e2;
+            freqs[7] = 100 * ((fpm1 - fpm2) / (fpm1 + fpm2));
+            float score = std::isnan(freqs[sortIndex]) ? 0 : freqs[sortIndex];
+            if (!std::isnan(filterMin) && (std::isnan(freqs[filterIndex]) || freqs[filterIndex] < filterMin))
+                continue;
+            if (!std::isnan(filterMax) && (std::isnan(freqs[filterIndex]) || freqs[filterIndex] > filterMax))
+                continue;
+            if (heap.size() < maxlen) {
+                heap.push_back(new keywordItem{score, str, {}});
+                std::copy(freqs, freqs + 8, heap.back()->freqs);
+                push_heap(heap.begin(), heap.end(), keywordItemCmp());
+
+            } else if (heap.size() > 0 && heap.front()->score < score) {
+                pop_heap(heap.begin(), heap.end(), keywordItemCmp());
+                delete heap.back();
+                heap.pop_back();
+                heap.push_back(new keywordItem{score, str, {}});
+                std::copy(freqs, freqs + 8, heap.back()->freqs);
+                push_heap(heap.begin(), heap.end(), keywordItemCmp());
+            }
+        }
+        sort_heap(heap.begin(), heap.end(), keywordItemCmp());
+        for (auto item : heap) {
+            out.push_back(format_keyword_item(*item));
+        }
+
+    } catch (...) {
+        for (auto item : heap) delete item;
+        throw;
+    }
+    for (auto item : heap) delete item;
+}
+
+KeywordsRetval keywords(
+    const char* corpusPath,
+    const char* subcPath,
+    const char* refCorpusPath,
+    const char* refSubcPath,
+    const char* attr,
+    const char* pattern,
+    PosInt minFreq,
+    PosInt maxFreq,
+    int excludeNonWords,
+    PosInt maxItems,
+    const char* scoreType,
+    const char* filterType,
+    double filterMin,
+    double filterMax
+) {
+    KeywordsRetval ans {nullptr, nullptr, 0};
+    Corpus* corp = nullptr;
+    SubCorpus* subc = nullptr;
+    Corpus* refCorp = nullptr;
+    SubCorpus* refSubc = nullptr;
+    Frequency* freq = nullptr;
+    vector<string>* items = nullptr;
+    try {
+        corp = new Corpus(string(corpusPath));
+        Corpus* srch = corp;
+        if (subcPath && *subcPath != '\0') {
+            subc = new SubCorpus(corp, subcPath);
+            srch = subc;
+        }
+        refCorp = new Corpus(string(refCorpusPath));
+        Corpus* refSrch = refCorp;
+        if (refSubcPath && *refSubcPath != '\0') {
+            refSubc = new SubCorpus(refCorp, refSubcPath);
+            refSrch = refSubc;
+        }
+        PosAttr* pa = nullptr;
+        PosAttr* refPa = nullptr;
+        try {
+            pa = srch->get_attr(attr); // owned by the corpus
+            refPa = refSrch->get_attr(attr);
+
+        } catch (AttrNotFound &e) {
+            throw WordListUserError(string("attribute not found: ") + attr);
+        }
+        ensure_freq_data(subc, pa, attr, "frq");
+        ensure_freq_data(refSubc, refPa, attr, "frq");
+        // keyword candidates (the same way as KonText does it)
+        freq = pa->get_stat("frq");
+        vector<string> candidates;
+        string nonWordRe = excludeNonWords ? corp->get_conf("NONWORDRE") : "";
+        NumOfPos totalTypes = 0;
+        NumOfPos totalFreq = 0;
+        complete_wordlist(
+            pa, pattern, freq, vector<string>(), vector<string>(), minFreq, 0, 0,
+            nonWordRe.empty() ? nullptr : nonWordRe.c_str(), candidates, totalTypes, totalFreq);
+        items = new vector<string>();
+        if (!candidates.empty()) {
+            std::unordered_set<string> whitelist;
+            for (const string &row : candidates) {
+                whitelist.insert(row.substr(0, row.rfind('\v')));
+            }
+            find_keywords(
+                srch, refSrch, pa, refPa, 1.0, maxItems, minFreq, maxFreq, whitelist,
+                scoreType, filterType, filterMin, filterMax, *items);
+        }
+        ans.items = static_cast<void*>(items);
+
+    } catch (WordListUserError &e) {
+        delete items;
+        ans.items = nullptr;
+        ans.err = strdup(e.what());
+        ans.errorCode = 1;
+
+    } catch (FileAccessError &e) {
+        // note: the original message contains a server path
+        delete items;
+        ans.items = nullptr;
+        ans.err = strdup("required corpus data file not available");
+
+    } catch (std::exception &e) {
+        delete items;
+        ans.items = nullptr;
+        ans.err = strdup(e.what());
+    }
+    delete freq;
+    delete subc;
+    delete corp;
+    delete refSubc;
+    delete refCorp;
     return ans;
 }
 
