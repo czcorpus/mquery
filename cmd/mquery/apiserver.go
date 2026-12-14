@@ -210,6 +210,11 @@ func (api *apiServer) Start(ctx context.Context) {
 		"/conc-examples/:corpusId", ceActions.SyntaxConcordance) // TODO rename API endpoint (where is `syntax`?)
 
 	engine.GET(
+		"/conc-calc-status/:corpusId", ceActions.ConcCalcStatus)
+	engine.POST(
+		"/conc-calc-status/:corpusId", ceActions.ConcCalcStatus)
+
+	engine.GET(
 		"/concordance/:corpusId", ceActions.Concordance)
 	engine.POST(
 		"/concordance/:corpusId", ceActions.Concordance)

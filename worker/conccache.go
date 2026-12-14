@@ -25,6 +25,7 @@ import (
 	"github.com/czcorpus/mquery/corpus/conccache"
 	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/mango"
+	"github.com/czcorpus/mquery/rdb"
 	"github.com/rs/zerolog/log"
 )
 
@@ -44,7 +45,45 @@ type concCacheUsage struct {
 // prepareConcCache creates arguments for mango functions calculating
 // a concordance. Cache problems never cause the job to fail - in such
 // case the concordance is just calculated without the cache.
+//
+// In case the query of the chain is being calculated asynchronously
+// (see concordanceAsync), the function waits for the calculation
+// so its result can be loaded from the cache.
 func (w *Worker) prepareConcCache(
+	corpusPath, subcPath string,
+	ops []concops.Op,
+	ttl time.Duration,
+) (concCacheUsage, mango.ConcCacheArgs) {
+	w.awaitRunningConcCalc(corpusPath, subcPath, ops)
+	return w.prepareConcCacheNoWait(corpusPath, subcPath, ops, ttl)
+}
+
+// awaitRunningConcCalc waits for an asynchronous calculation of the query
+// of the chain (if any) running on any worker. The waiting is limited by
+// the max. duration of an asynchronous calculation.
+func (w *Worker) awaitRunningConcCalc(corpusPath, subcPath string, ops []concops.Op) {
+	if !w.concCache.Enabled() || len(ops) == 0 {
+		return
+	}
+	key := conccache.Key(corpusPath, subcPath, concops.CacheQuery(ops[:1]))
+	t0 := time.Now()
+	limit := time.NewTimer(w.concCache.Conf().AsyncTimeLimit())
+	defer limit.Stop()
+	if _, ok := w.radapter.AwaitConcCalc(key, limit.C, rdb.ConcCalcNotRunning); !ok {
+		log.Warn().Str("key", key).Msg("gave up waiting for asynchronous concordance calculation")
+		return
+	}
+	if waited := time.Since(t0); waited > 100*time.Millisecond {
+		log.Debug().
+			Str("key", key).
+			Dur("waited", waited).
+			Msg("waited for asynchronous concordance calculation")
+	}
+}
+
+// prepareConcCacheNoWait is like prepareConcCache but it does not
+// wait for a running asynchronous calculation
+func (w *Worker) prepareConcCacheNoWait(
 	corpusPath, subcPath string,
 	ops []concops.Op,
 	ttl time.Duration,
@@ -101,16 +140,19 @@ func (w *Worker) finishConcCache(usage concCacheUsage, info mango.ConcCacheInfo)
 		status = conccache.StatusSkippedAlign
 	case mango.ConcCacheStoreFailed:
 		status = conccache.StatusStoreFailed
+	case mango.ConcCachePartial:
+		status = conccache.StatusPartial
 	default:
 		log.Error().Int("status", int(info.Status)).Msg("unknown concordance cache status")
 	}
-	if info.LoadedOps > 0 {
+	if info.LoadedOps > 0 && status != conccache.StatusPartial {
 		if err := w.concCache.OnHit(usage.req, info.LoadedOps); err != nil {
 			log.Warn().Err(err).Str("path", usage.req.Path).Send()
 		}
 	}
 	ans := string(status)
-	if status != conccache.StatusNone && status != conccache.StatusHit && info.LoadedOps > 0 {
+	if status != conccache.StatusNone && status != conccache.StatusHit &&
+		status != conccache.StatusPartial && info.LoadedOps > 0 {
 		// a prefix of the chain has been loaded
 		ans += fmt.Sprintf("; prefix-hit=%d", info.LoadedOps)
 	}

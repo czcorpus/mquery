@@ -190,6 +190,12 @@ type ConcordanceArgs struct {
 	// concordances are used regardless of this value.
 	ConcCacheTTL time.Duration
 
+	// Async - if true (and applicable - see the /concordance action),
+	// the concordance is calculated asynchronously and the result
+	// is returned once the requested lines are available
+	// (the rest of the concordance is calculated in the background)
+	Async bool
+
 	// KWICView - if set, lines are returned in Manatee's KWICLines
 	// form (see results.Concordance.KWICLines) instead of the parsed form
 	// and Attrs, ShowStructs, ShowRefs, MaxContext, ViewContextStruct
@@ -389,10 +395,17 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 	if err != nil {
 		return nil, err
 	}
+	// A job working with a concordance which is being calculated asynchronously
+	// is not passed to workers until the calculation finishes (it would just
+	// block a worker by waiting). The waiting counts to the job's timeout.
+	concCalcKey := a.runningConcCalcKey(query)
 	sub := a.redis.Subscribe(a.ctx, query.Channel)
 	publishedAt := time.Now()
-	if err := a.redis.LPush(a.ctx, DefaultQueueKey, msg.Bytes()).Err(); err != nil {
-		return nil, err
+	if concCalcKey == "" {
+		if err := a.redis.LPush(a.ctx, DefaultQueueKey, msg.Bytes()).Err(); err != nil {
+			sub.Close()
+			return nil, err
+		}
 	}
 	ans := make(chan WorkerResult)
 
@@ -404,6 +417,50 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 		}()
 
 		tmr := time.NewTimer(customTimeout)
+		sendTimeout := func() {
+			err := merror.TimeoutError{
+				Msg: fmt.Sprintf("worker result timeout (limit: %v)", customTimeout),
+			}
+			ans <- WorkerResult{
+				Value: ErrorResult{
+					Func:  query.Func,
+					Error: err,
+				},
+			}
+			a.statusWriter.Write(JobLog{
+				WorkerID:  "-",
+				Func:      query.Func,
+				Begin:     publishedAt,
+				End:       time.Now(),
+				Err:       err,
+				IsTimeout: true,
+			})
+		}
+
+		if concCalcKey != "" {
+			log.Debug().
+				Str("channel", query.Channel).
+				Str("concCalc", concCalcKey).
+				Msg("waiting for asynchronous concordance calculation before queuing the query")
+			if _, ok := a.AwaitConcCalc(concCalcKey, tmr.C, ConcCalcNotRunning); !ok {
+				sendTimeout()
+				return
+			}
+			err := a.redis.LPush(a.ctx, DefaultQueueKey, msg.Bytes()).Err()
+			if err == nil {
+				err = a.redis.Publish(a.ctx, a.channelQuery, MsgNewQuery).Err()
+			}
+			if err != nil {
+				tmr.Stop()
+				ans <- WorkerResult{
+					Value: ErrorResult{
+						Func:  query.Func,
+						Error: fmt.Errorf("failed to queue query: %w", err),
+					},
+				}
+				return
+			}
+		}
 
 		for {
 			select {
@@ -472,28 +529,15 @@ func (a *Adapter) PublishQuery(query Query, customTimeout time.Duration) (<-chan
 				}
 				return
 			case <-tmr.C:
-				err := merror.TimeoutError{
-					Msg: fmt.Sprintf("worker result timeout (limit: %v)", customTimeout),
-				}
-				ans <- WorkerResult{
-					Value: ErrorResult{
-						Func:  query.Func,
-						Error: err,
-					},
-				}
-				a.statusWriter.Write(JobLog{
-					WorkerID:  "-",
-					Func:      query.Func,
-					Begin:     publishedAt,
-					End:       time.Now(),
-					Err:       err,
-					IsTimeout: true,
-				})
+				sendTimeout()
 				return
 			}
 		}
 
 	}()
+	if concCalcKey != "" {
+		return ans, nil // the query is queued (and announced) later
+	}
 	return ans, a.redis.Publish(a.ctx, a.channelQuery, MsgNewQuery).Err()
 }
 

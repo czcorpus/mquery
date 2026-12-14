@@ -463,6 +463,11 @@ type Concordance struct {
 	// ConcCacheStatus describes the concordance file cache usage
 	// (it is exported via an HTTP header, not in the JSON body)
 	ConcCacheStatus string `json:"-"`
+
+	// Unfinished is true for an incomplete concordance which is still
+	// being calculated (see rdb.ConcordanceArgs.Async); ConcSize
+	// is the current size in such case
+	Unfinished bool
 }
 
 func (res Concordance) Err() error {
@@ -500,8 +505,12 @@ type KWICLinesResponse struct {
 	IPM float64 `json:"ipm"`
 	// AlignedCorpora are aligned corpora which are part of the concordance
 	// (e.g. via `within corp2: [...]`)
-	AlignedCorpora []string       `json:"alignedCorpora"`
-	ResultType     rdb.ResultType `json:"resultType"`
+	AlignedCorpora []string `json:"alignedCorpora"`
+	// Finished is false for an incomplete concordance which is still being
+	// calculated (see the `async` argument); concSize is the current size
+	// in such case (see /conc-calc-status for the progress)
+	Finished   bool           `json:"finished"`
+	ResultType rdb.ResultType `json:"resultType"`
 } // @name KWICLinesResponse
 
 // AsKWICLinesResponse exports the concordance with lines
@@ -530,6 +539,7 @@ func (res Concordance) AsKWICLinesResponse() KWICLinesResponse {
 		Corpname:       res.Corpname,
 		CorpusSize:     res.CorpusSize,
 		SubcSize:       res.SubcSize,
+		Finished:       !res.Unfinished,
 		IPM:            res.ipm(),
 		AlignedCorpora: nonNil(res.AlignedCorpora),
 		ResultType:     res.Type(),

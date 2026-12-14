@@ -165,6 +165,10 @@ func (w *Worker) runQueryProtected(query rdb.Query) (ansErr error) {
 			return
 		}
 	case rdb.ConcordanceArgs:
+		if w.isAsyncConc(tArgs) {
+			ansErr = w.concordanceAsync(tArgs, query, t0)
+			return
+		}
 		ans := w.concordance(tArgs)
 		if ans.Error != nil {
 			ans.Error = wrapError(ans.Error)

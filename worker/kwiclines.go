@@ -30,9 +30,26 @@ import (
 
 // kwicLines calculates a concordance with lines in Manatee's KWICLines form
 func (w *Worker) kwicLines(args rdb.ConcordanceArgs) results.Concordance {
+	return w.kwicLinesFrom(args, "")
+}
+
+// kwicLinesFrom calculates a concordance with lines in Manatee's KWICLines form.
+// If partialPath is set (a snapshot of a running asynchronous calculation),
+// the snapshot is used unless a complete cached concordance is found.
+func (w *Worker) kwicLinesFrom(args rdb.ConcordanceArgs, partialPath string) results.Concordance {
 	ans := results.Concordance{KWICLines: []mango.KWICLine{}}
-	ccUsage, ccArgs := w.prepareConcCache(
-		args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
+	var ccUsage concCacheUsage
+	var ccArgs mango.ConcCacheArgs
+	if partialPath != "" {
+		// reading a snapshot of a running calculation (it must not be waited for)
+		ccUsage, ccArgs = w.prepareConcCacheNoWait(
+			args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
+		ccArgs.PartialPath = partialPath
+
+	} else {
+		ccUsage, ccArgs = w.prepareConcCache(
+			args.CorpusPath, args.SubcPath, args.Ops, args.ConcCacheTTL)
+	}
 	view := args.KWICView
 	lines, err := mango.GetKWICLines(
 		args.CorpusPath,
@@ -68,6 +85,7 @@ func (w *Worker) kwicLines(args rdb.ConcordanceArgs) results.Concordance {
 		ans.Error = merror.InternalError{Msg: fmt.Sprintf("query %s: %s", args.AsDescription(), err.Error())}
 		return ans
 	}
+	ans.Unfinished = lines.ConcCache.Status == mango.ConcCachePartial
 	ans.KWICLines = lines.Lines
 	ans.AlignedCorpora = lines.AlignedCorpora
 	ans.ConcSize = lines.ConcSize
