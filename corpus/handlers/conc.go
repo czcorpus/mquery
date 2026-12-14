@@ -265,10 +265,27 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 			if args.Format != concFormatKWICLines {
 				return nil
 			}
+			viewConf := a.conf.GetCorp(ctx.Param("corpusId"))
+			if args.AlignedCorpus != "" {
+				var err error
+				if viewConf, err = a.alignedCorpusConf(ctx, args.AlignedCorpus); err != nil {
+					return err
+				}
+			}
 			var err error
-			cArgs.KWICView, err = args.kwicViewArgs.toArgs(
-				a.conf.GetCorp(ctx.Param("corpusId")), args.ContextWidth)
-			return err
+			cArgs.KWICView, err = args.kwicViewArgs.toArgs(viewConf, args.ContextWidth)
+			if err != nil {
+				return err
+			}
+			// aligned segment contexts refer to (other) aligned corpora
+			for _, c := range []string{cArgs.KWICView.LeftCtx, cArgs.KWICView.RightCtx} {
+				if name := alignedCtxCorpus(c); name != "" && name != viewConf.ID {
+					if _, err := a.alignedCorpusConf(ctx, name); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		},
 	)
 }

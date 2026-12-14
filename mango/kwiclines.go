@@ -24,6 +24,7 @@ import "C"
 
 import (
 	"strconv"
+	"strings"
 	"unsafe"
 
 	"github.com/czcorpus/mquery/corpus/concops"
@@ -53,6 +54,9 @@ type KWICView struct {
 	CtxAttrs string
 	Structs  string
 	Refs     string
+	// AlignedCorpus - if set, lines of the aligned corpus are returned
+	// (the corpus is added to the concordance if not already present)
+	AlignedCorpus string
 }
 
 // CollFilter is a positive filter applied after a chain of operations
@@ -69,6 +73,9 @@ type GoKWICLines struct {
 	CorpusSize int
 	SearchSize int
 	ConcCache  ConcCacheInfo
+	// AlignedCorpora are aligned corpora which are part of the concordance
+	// (e.g. via `within corp2: [...]`)
+	AlignedCorpora []string
 }
 
 // rawStrVectorToSlice converts a C++ vector<string> without any
@@ -118,6 +125,7 @@ func GetKWICLines(
 		cs.new(view.CtxAttrs),
 		cs.new(view.Structs),
 		cs.new(view.Refs),
+		cs.new(view.AlignedCorpus),
 		C.longlong(fromLine),
 		C.longlong(maxItems),
 		boolToCInt(shuffle),
@@ -129,6 +137,12 @@ func GetKWICLines(
 		SearchSize: int(ans.searchSize),
 		ConcCache:  importConcCacheInfo(ans.concCache),
 		Lines:      []KWICLine{},
+	}
+	if ans.alignedCorpora != nil {
+		if v := C.GoString(ans.alignedCorpora); v != "" {
+			ret.AlignedCorpora = strings.Split(v, ",")
+		}
+		C.free(unsafe.Pointer(ans.alignedCorpora))
 	}
 	if ans.err != nil {
 		if ans.errorCode == 1 {

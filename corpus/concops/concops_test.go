@@ -67,6 +67,16 @@ func TestJSONDecoding(t *testing.T) {
 func TestValidateOK(t *testing.T) {
 	assert.NoError(t, Validate(sampleChain(), testVC))
 	assert.NoError(t, Validate(FromQuery("[word=\"x\"]"), ValidationContext{}))
+	assert.NoError(t, Validate(
+		[]Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "intercorp_v16_en"}}, testVC))
+}
+
+func TestFilterAlignedCacheKey(t *testing.T) {
+	a := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en"}}
+	b := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_de"}}
+	assert.NotEqual(t, CacheQuery(a), CacheQuery(b))
+	assert.NotEqual(t, CacheQuery(a), CacheQuery(a[:1]))
+	assert.Equal(t, "[] | filterAligned(ic_en)", Describe(a))
 }
 
 func TestValidateErrors(t *testing.T) {
@@ -93,6 +103,10 @@ func TestValidateErrors(t *testing.T) {
 		{"shuffle no seed", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpShuffle}}, 1, ErrCodeInvalidOp},
 		{"unknown struct", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFirstInStruct, Struct: "foo"}}, 1, ErrCodeInvalidOp},
 		{"swap zero", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwapKwicColl}}, 1, ErrCodeInvalidOp},
+		{"aligned missing corpus", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned}}, 1, ErrCodeInvalidOp},
+		{"aligned path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "../foo"}}, 1, ErrCodeInvalidOp},
+		{"aligned abs path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "/reg/foo"}}, 1, ErrCodeInvalidOp},
+		{"aligned extra field", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en", Struct: "s"}}, 1, ErrCodeInvalidOp},
 		{"unexpected field", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpRemoveNested, Size: 10}}, 1, ErrCodeInvalidOp},
 		{"too many", make([]Op, 11), 10, ErrCodeLimitExceeded},
 	}

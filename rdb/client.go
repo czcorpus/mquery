@@ -159,6 +159,8 @@ type KWICViewArgs struct {
 	CtxAttrs string
 	Structs  string
 	Refs     string
+	// AlignedCorpus - see mango.KWICView
+	AlignedCorpus string
 }
 
 // --------------

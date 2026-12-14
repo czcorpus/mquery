@@ -158,6 +158,11 @@ static void apply_op(Concordance* conc, const ConcOp &op) {
         case CONC_OP_SWAP_KWIC_COLL:
             conc->swap_kwic_coll((int)op.num);
             break;
+        case CONC_OP_FILTER_ALIGNED:
+            // (KonText's `X` operation)
+            conc->add_aligned(op.s1);
+            conc->filter_aligned(op.s1);
+            break;
         case CONC_OP_QUERY:
             throw std::runtime_error("query operation allowed only at the beginning of the chain");
         default:
@@ -295,9 +300,16 @@ static Concordance* open_conc(
         return conc;
     }
     // note: get_aligned() always contains also the main corpus
+    // (but not the corpora added via add_aligned() which are stored too)
     std::vector<std::string> aligned;
     conc->get_aligned(aligned);
-    if (aligned.size() > 1) {
+    bool hasAddedAligned = false;
+    for (int i = 0; i < spec.numOps; i++) {
+        if (spec.ops[i].type == CONC_OP_FILTER_ALIGNED) {
+            hasAddedAligned = true;
+        }
+    }
+    if (aligned.size() > 1 || hasAddedAligned) {
         // loading aligned data requires Manatee to resolve aligned corpora
         // by their names (registry) which MQuery does not rely on
         info.status = CONC_CACHE_SKIP_ALIGNED;
@@ -1125,6 +1137,7 @@ KWICLinesRetval conc_kwiclines(
     const char* ctxAttrs,
     const char* structs,
     const char* refs,
+    const char* alignedCorpus,
     PosInt fromLine,
     PosInt limit,
     int shuffle,
@@ -1158,6 +1171,29 @@ KWICLinesRetval conc_kwiclines(
             conc->delete_pnfilter(collnum, true);
         }
         ans.concSize = conc->size();
+        {
+            // note: get_aligned() contains also the main corpus
+            std::vector<std::string> aligned;
+            conc->get_aligned(aligned);
+            string alignedList;
+            for (const string &name : aligned) {
+                if (name != conc->corp->get_conffile()) {
+                    alignedList += (alignedList.empty() ? "" : ",") + name;
+                }
+            }
+            ans.alignedCorpora = strdup(alignedList.c_str());
+        }
+        Corpus* linesCorp = corp;
+        if (alignedCorpus != nullptr && *alignedCorpus != '\0') {
+            // the same as KonText's Kwic.add_aligns: a corpus which is not part
+            // of the concordance is added (if aligned at all)
+            conc->add_aligned(alignedCorpus);
+            conc->switch_aligned(alignedCorpus);
+            if (strcmp(conc->corp->get_conffile(), alignedCorpus) != 0) {
+                throw std::runtime_error(string("corpus not aligned: ") + alignedCorpus);
+            }
+            linesCorp = conc->corp;
+        }
         if (ans.concSize > 0 && fromLine >= ans.concSize) {
             ans.err = strdup("line range out of result size");
             ans.errorCode = 1;
@@ -1170,7 +1206,7 @@ KWICLinesRetval conc_kwiclines(
             lines = (KWICLineItem*)calloc(limit, sizeof(KWICLineItem));
             // note: maxctx and ignore_nondef use Manatee defaults (as in KonText)
             kl = new KWICLines(
-                corp, conc->RS(true, fromLine, fromLine + limit),
+                linesCorp, conc->RS(true, fromLine, fromLine + limit),
                 leftCtx, rightCtx, attrs, ctxAttrs, structs, refs);
             while (numLines < limit && kl->nextline()) {
                 KWICLineItem &item = lines[numLines];

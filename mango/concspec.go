@@ -38,6 +38,7 @@ var opTypes = map[concops.OpType]C.int{
 	concops.OpRemoveNested:  C.CONC_OP_REMOVE_NESTED,
 	concops.OpFirstInStruct: C.CONC_OP_FIRST_IN_STRUCT,
 	concops.OpSwapKwicColl:  C.CONC_OP_SWAP_KWIC_COLL,
+	concops.OpFilterAligned: C.CONC_OP_FILTER_ALIGNED,
 }
 
 // calloc allocates zeroed C memory released along with the strings
@@ -89,6 +90,8 @@ func concSpecToC(ops []concops.Op, cs *cStrings) C.ConcSpec {
 			c.s1 = cs.new(op.Struct)
 		case concops.OpSwapKwicColl:
 			c.num = C.longlong(op.Coll)
+		case concops.OpFilterAligned:
+			c.s1 = cs.new(op.Corpus)
 		}
 	}
 	return C.ConcSpec{ops: &cOps[0], numOps: C.int(len(ops))}

@@ -58,6 +58,7 @@ typedef long long int PosInt;
 #define CONC_OP_REMOVE_NESTED 6
 #define CONC_OP_FIRST_IN_STRUCT 7 // s1 = structure
 #define CONC_OP_SWAP_KWIC_COLL 8  // num = collocation number
+#define CONC_OP_FILTER_ALIGNED 9  // s1 = aligned corpus name (lines without an aligned segment are removed)
 
 typedef struct ConcOp {
     int type;
@@ -288,6 +289,9 @@ typedef struct KWICLinesRetval {
     int errOp;
     int errOpKind;
     ConcCacheInfo concCache;
+    // alignedCorpora contains comma-separated names of aligned corpora which are
+    // part of the concordance (i.e. the ones used in the query, e.g. `within corp2: [...]`)
+    const char * alignedCorpora;
 } KWICLinesRetval;
 
 /**
@@ -548,6 +552,9 @@ KWICLinesRetval conc_kwiclines(
     const char* ctxAttrs,
     const char* structs,
     const char* refs,
+    // alignedCorpus - if set, lines of the aligned corpus are returned instead of
+    // the main ones (the corpus is added to the concordance if not already present)
+    const char* alignedCorpus,
     PosInt fromLine,
     PosInt limit,
     int shuffle,

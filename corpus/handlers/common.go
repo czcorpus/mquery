@@ -132,6 +132,15 @@ func (a *Actions) determineQueryProps(ctx *gin.Context, spec concSpecArgs) query
 		ans.status = http.StatusBadRequest
 		return ans
 	}
+	for i, op := range ops {
+		if op.Op == concops.OpFilterAligned {
+			if _, err := a.alignedCorpusConf(ctx, op.Corpus); err != nil {
+				ans.err = &concops.OpError{Index: i, Code: concops.ErrCodeInvalidOp, Msg: err.Error()}
+				ans.status = http.StatusBadRequest
+				return ans
+			}
+		}
+	}
 	subc := spec.Subcorpus
 	if subc != "" {
 		ttCQL = corpus.SubcorpusToCQL(corpusConf.Subcorpora[subc].TextTypes)
@@ -312,4 +321,20 @@ func GetCTXStoredTimeout(ctx *gin.Context) time.Duration {
 		return 0
 	}
 	return v
+}
+
+// alignedCorpusConf returns a configuration of an aligned corpus referred
+// by a request (Manatee opens aligned corpora by their names in the registry
+// directory). An error is returned for invalid names, unknown corpora and
+// corpora the user cannot access.
+func (a *Actions) alignedCorpusConf(ctx *gin.Context, corpusID string) (*corpus.MQCorpusSetup, error) {
+	if !concops.ValidCorpusName(corpusID) {
+		return nil, fmt.Errorf("invalid aligned corpus: %q", corpusID)
+	}
+	conf := a.conf.GetCorp(corpusID)
+	if conf == nil || !a.canAccessCorpusConf(ctx, conf) {
+		// note: inaccessible corpora are reported the same way as unknown ones
+		return nil, fmt.Errorf("aligned corpus not available: %s", corpusID)
+	}
+	return conf, nil
 }
