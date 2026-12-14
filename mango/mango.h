@@ -345,6 +345,49 @@ CreateSubcRetVal create_subcorpus_by_struct(
  */
 CreateSubcRetVal create_subcorpus_by_conc(const char* corpusPath, const char* outPath, ConcSpec spec);
 
+/**
+ * KeywordsRetval contains result of the `keywords` function.
+ * The `items` vector (use str_vector_* functions to access it)
+ * contains rows in the form
+ * "value\vf1\vf2\vfpm1\vfpm2\vsimpleScore\vlogL\vchi2\vdin"
+ * (non-finite numbers are encoded as "nan").
+ */
+typedef struct KeywordsRetval {
+    MVector items;
+    const char * err;
+    // errorCode: 0 = general error, 1 = user error (invalid attribute,
+    // missing or mismatching frequency data)
+    int errorCode;
+} KeywordsRetval;
+
+/**
+ * @brief Calculate keywords of a (sub)corpus compared with a reference
+ * (sub)corpus - the same way KonText does it with CNC Manatee:
+ * candidates are values of `attr` matching `pattern` (optionally without
+ * non-words) with frequency >= `minFreq` in the focus (sub)corpus; they are
+ * scored by the simple maths score (N = 1), logL, chi2 and DIN, sorted by
+ * `scoreType` (empty or unknown = simple maths) and optionally filtered by
+ * a range of `filterType` score (NaN = no limit). Missing subcorpus "frq"
+ * data are calculated automatically.
+ */
+KeywordsRetval keywords(
+    const char* corpusPath,
+    const char* subcPath,
+    const char* refCorpusPath,
+    const char* refSubcPath,
+    const char* attr,
+    const char* pattern,
+    PosInt minFreq,
+    // maxFreq (0 means no limit)
+    PosInt maxFreq,
+    int excludeNonWords,
+    PosInt maxItems,
+    const char* scoreType,
+    const char* filterType,
+    double filterMin,
+    double filterMax
+);
+
 void delete_str_vector(MVector v);
 
 void delete_int_vector(MVector v);

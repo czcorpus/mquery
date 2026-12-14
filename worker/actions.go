@@ -455,3 +455,37 @@ func (w *Worker) wordList(args rdb.WordListArgs) results.WordList {
 	ans.TotalFreq = wl.TotalFreq
 	return ans
 }
+
+func (w *Worker) keywords(args rdb.KeywordsArgs) results.Keywords {
+	ans := results.Keywords{
+		Items:     []mango.KeywordItem{},
+		Attr:      args.Attr,
+		ScoreType: args.ScoreType,
+	}
+	if args.MaxItems <= 0 {
+		ans.Error = merror.InputError{Msg: "maxItems must be a positive number"}
+		return ans
+	}
+	items, err := mango.GetKeywords(mango.KeywordsOpts{
+		CorpusPath:      args.CorpusPath,
+		SubcPath:        args.SubcPath,
+		RefCorpusPath:   args.RefCorpusPath,
+		RefSubcPath:     args.RefSubcPath,
+		Attr:            args.Attr,
+		Pattern:         args.Pattern,
+		MinFreq:         args.MinFreq,
+		MaxFreq:         args.MaxFreq,
+		ExcludeNonWords: args.ExcludeNonWords,
+		MaxItems:        args.MaxItems,
+		ScoreType:       args.ScoreType,
+		FilterType:      args.FilterType,
+		FilterMin:       args.FilterMin,
+		FilterMax:       args.FilterMax,
+	})
+	if err != nil {
+		ans.Error = err
+		return ans
+	}
+	ans.Items = items
+	return ans
+}

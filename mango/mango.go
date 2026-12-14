@@ -26,6 +26,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode"
@@ -901,4 +902,141 @@ func GetCorpRegion(corpusPath string, lftCtx, rgtCtx int64, structs, attrs []str
 	}
 	defer C.free_string(ans.text)
 	return GoTokenContext{Text: C.GoString(ans.text)}, nil
+}
+
+// KeywordItem is a single keyword with its frequencies and scores
+// (scores which cannot be calculated, e.g. logL for a value missing
+// in the reference corpus, are nil)
+type KeywordItem struct {
+	Value string `json:"value"`
+
+	// Freq1 is the frequency in the focus (sub)corpus
+	Freq1 int64 `json:"freq1"`
+
+	// Freq2 is the frequency in the reference (sub)corpus
+	Freq2 int64 `json:"freq2"`
+
+	// RelFreq1 is the relative frequency (per million) in the focus (sub)corpus
+	RelFreq1 float64 `json:"relFreq1"`
+
+	// RelFreq2 is the relative frequency (per million) in the reference (sub)corpus
+	RelFreq2 float64 `json:"relFreq2"`
+
+	// Score is the simple maths score (with N = 1)
+	Score *float64 `json:"score"`
+
+	// LogL is the log-likelihood score
+	LogL *float64 `json:"logL"`
+
+	// Chi2 is the chi-squared score
+	Chi2 *float64 `json:"chi2"`
+
+	// Din is the DIN (difference index) effect size
+	Din *float64 `json:"din"`
+}
+
+// KeywordsOpts specifies a keywords calculation (see the C function `keywords`)
+type KeywordsOpts struct {
+	CorpusPath      string
+	SubcPath        string
+	RefCorpusPath   string
+	RefSubcPath     string
+	Attr            string
+	Pattern         string
+	MinFreq         int64
+	MaxFreq         int64
+	ExcludeNonWords bool
+	MaxItems        int
+	ScoreType       string
+	FilterType      string
+	FilterMin       *float64
+	FilterMax       *float64
+}
+
+func optFloatToC(v *float64) C.double {
+	if v == nil {
+		return C.double(math.NaN())
+	}
+	return C.double(*v)
+}
+
+func parseKeywordNum(v string) (*float64, error) {
+	if v == "nan" {
+		return nil, nil
+	}
+	ans, err := strconv.ParseFloat(v, 64)
+	if err != nil {
+		return nil, err
+	}
+	return &ans, nil
+}
+
+// GetKeywords calculates keywords of a (sub)corpus compared with a reference (sub)corpus.
+func GetKeywords(opts KeywordsOpts) ([]KeywordItem, error) {
+	var cs cStrings
+	defer cs.free()
+	ans := C.keywords(
+		cs.new(opts.CorpusPath),
+		cs.new(opts.SubcPath),
+		cs.new(opts.RefCorpusPath),
+		cs.new(opts.RefSubcPath),
+		cs.new(opts.Attr),
+		cs.new(opts.Pattern),
+		C.longlong(opts.MinFreq),
+		C.longlong(opts.MaxFreq),
+		boolToCInt(opts.ExcludeNonWords),
+		C.longlong(opts.MaxItems),
+		cs.new(opts.ScoreType),
+		cs.new(opts.FilterType),
+		optFloatToC(opts.FilterMin),
+		optFloatToC(opts.FilterMax),
+	)
+	defer C.delete_str_vector(ans.items)
+	if ans.err != nil {
+		msg := C.GoString(ans.err)
+		C.free(unsafe.Pointer(ans.err))
+		if ans.errorCode == 1 {
+			return []KeywordItem{}, merror.InputError{Msg: msg}
+		}
+		return []KeywordItem{}, errors.New(msg)
+	}
+	size := int(C.str_vector_get_size(ans.items))
+	ret := make([]KeywordItem, 0, size)
+	for i := 0; i < size; i++ {
+		row := strings.Split(C.GoString(C.str_vector_get_element(ans.items, C.int(i))), "\v")
+		if len(row) < 9 {
+			return []KeywordItem{}, fmt.Errorf("invalid keywords row: %v", row)
+		}
+		// note: the value itself may contain the separator
+		nums := row[len(row)-8:]
+		parsed := make([]*float64, 8)
+		for j, v := range nums {
+			num, err := parseKeywordNum(v)
+			if err != nil {
+				return []KeywordItem{}, fmt.Errorf("invalid keywords row number: %w", err)
+			}
+			parsed[j] = num
+		}
+		item := KeywordItem{
+			Value: strings.Join(row[:len(row)-8], "\v"),
+			Score: parsed[4],
+			LogL:  parsed[5],
+			Chi2:  parsed[6],
+			Din:   parsed[7],
+		}
+		if parsed[0] != nil {
+			item.Freq1 = int64(*parsed[0])
+		}
+		if parsed[1] != nil {
+			item.Freq2 = int64(*parsed[1])
+		}
+		if parsed[2] != nil {
+			item.RelFreq1 = *parsed[2]
+		}
+		if parsed[3] != nil {
+			item.RelFreq2 = *parsed[3]
+		}
+		ret = append(ret, item)
+	}
+	return ret, nil
 }
