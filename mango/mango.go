@@ -148,6 +148,38 @@ func GetConcSize(corpusPath, subcPath string, ops []concops.Op, cache ConcCacheA
 	return ret, nil
 }
 
+// GoConcDistrib describes positions of concordance lines within equally
+// sized parts (bins) of a corpus (see Manatee's Concordance::distribution)
+type GoConcDistrib struct {
+	// Begs contains (for each bin) an index of the first concordance
+	// line located in the bin (0 if there is none)
+	Begs []int64
+	// Freqs contains numbers of concordance lines in the bins
+	Freqs     []int64
+	ConcSize  int64
+	ConcCache ConcCacheInfo
+}
+
+func ConcDistribution(
+	corpusPath, subcPath string, ops []concops.Op, resolution int, cache ConcCacheArgs,
+) (GoConcDistrib, error) {
+	var cs cStrings
+	defer cs.free()
+	ans := C.conc_distribution(
+		cs.new(corpusPath), cs.new(subcPath), concSpecToC(ops, &cs), C.int(resolution), cache.toC(&cs))
+	var ret GoConcDistrib
+	ret.ConcCache = importConcCacheInfo(ans.concCache)
+	if err := importErr(ans.err, ans.errOp, ans.errOpKind); err != nil {
+		return ret, err
+	}
+	defer C.delete_int_vector(ans.begs)
+	defer C.delete_int_vector(ans.freqs)
+	ret.Begs = IntVectorToSlice(GoVector{ans.begs})
+	ret.Freqs = IntVectorToSlice(GoVector{ans.freqs})
+	ret.ConcSize = int64(ans.concSize)
+	return ret, nil
+}
+
 func CompileSubcFreqs(corpusPath, subcPath, attr string) error {
 	var cs cStrings
 	defer cs.free()
@@ -431,10 +463,23 @@ type WordList struct {
 // and returns at most maxItems of them sorted by the sortBy frequency type
 // (frq, arf, docf) in descending order. No concordance is calculated
 // here - only the attribute lexicon and precalculated frequencies are used.
+// WordListOpts contains optional word list arguments
+type WordListOpts struct {
+	// ExcludeNonWords excludes values matching the corpus NONWORDRE
+	ExcludeNonWords bool
+	// Include restricts the result to the listed values
+	Include []string
+	// Exclude removes the listed values from the result
+	Exclude []string
+	// Complete - see the `complete` argument of the C function `word_list`
+	Complete bool
+}
+
 func GetWordList(
 	corpusPath, subcPath, attr, pattern, sortBy string,
 	minFreq, maxFreq int64,
 	maxItems int,
+	opts WordListOpts,
 ) (WordList, error) {
 	var cs cStrings
 	defer cs.free()
@@ -447,6 +492,10 @@ func GetWordList(
 		C.longlong(minFreq),
 		C.longlong(maxFreq),
 		C.longlong(maxItems),
+		boolToCInt(opts.ExcludeNonWords),
+		cs.new(strings.Join(opts.Include, "\v")),
+		cs.new(strings.Join(opts.Exclude, "\v")),
+		boolToCInt(opts.Complete),
 	)
 	defer C.delete_str_vector(ans.items)
 	if ans.err != nil {

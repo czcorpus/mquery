@@ -34,6 +34,7 @@ const (
 	ResultTypeCorpusRegistry           ResultType = "corpusRegistry"
 	ResultTypeCreateSubcorpus          ResultType = "createSubcorpus"
 	ResultTypeCorpRegions              ResultType = "corpRegions"
+	ResultTypeConcDistribution         ResultType = "concDistribution"
 	ResultTypeTokenContext             ResultType = "tokenContext"
 	ResultTypeTextTypesAvailValues     ResultType = "textTypesAvailValues"
 	ResultTypeWordList                 ResultType = "wordList"

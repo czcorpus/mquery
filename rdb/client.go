@@ -94,6 +94,11 @@ type WordListArgs struct {
 	MinFreq    int64
 	MaxFreq    int64
 	MaxItems   int
+
+	ExcludeNonWords bool
+	Include         []string
+	Exclude         []string
+	Complete        bool
 }
 
 // --------------
@@ -208,6 +213,19 @@ type CreateSubcorpusArgs struct {
 	StructQuery string
 	Ops         []concops.Op
 	Replace     bool
+}
+
+// --------------
+
+type ConcDistributionArgs struct {
+	CorpusPath string
+	SubcPath   string
+	Ops        []concops.Op
+	Resolution int
+
+	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
+	// the concordance cache for the given time
+	ConcCacheTTL time.Duration
 }
 
 // --------------

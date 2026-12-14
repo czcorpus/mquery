@@ -167,6 +167,22 @@ typedef struct ConcSizeRetVal {
     int errOpKind;
 } ConcSizeRetVal;
 
+/**
+ * ConcDistribRetval describes positions of concordance lines within
+ * equally sized parts (bins) of a corpus (see Manatee's Concordance::distribution).
+ * `begs` contains (for each bin) an index of the first concordance line located
+ * in the bin (0 if there is none), `freqs` contains numbers of lines in the bins.
+ */
+typedef struct ConcDistribRetval {
+    MVector begs;
+    MVector freqs;
+    PosInt concSize;
+    const char * err;
+    ConcCacheInfo concCache;
+    int errOp;
+    int errOpKind;
+} ConcDistribRetval;
+
 typedef struct CompileFrqRetVal {
     const char * err;
 } CompileFrqRetVal;
@@ -311,6 +327,9 @@ CorpusStringRetval get_corpus_conf(CorpusV corpus, const char* prop);
 
 ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, ConcSpec spec, ConcCacheArgs cc);
 
+ConcDistribRetval conc_distribution(
+    const char* corpusPath, const char* subcPath, ConcSpec spec, int resolution, ConcCacheArgs cc);
+
 CompileFrqRetVal compile_subc_freqs(const char* corpusPath, const char* subcPath, const char* attr);
 
 /**
@@ -389,7 +408,19 @@ WordListRetval word_list(
     const char* sortBy,
     PosInt minFreq,
     PosInt maxFreq,
-    PosInt maxItems);
+    PosInt maxItems,
+    // excludeNonWords: if 1, values matching the corpus NONWORDRE are excluded
+    int excludeNonWords,
+    // include, exclude: "\v"-separated lists of values the result is restricted to
+    // or values excluded from the result (empty string = no restriction)
+    const char* include,
+    const char* exclude,
+    // complete: if 1, all the matching values are returned (`maxItems` is just a safety
+    // limit - exceeding it is an error) in the lexicon order with exact frequencies;
+    // with `include` and the pattern `.*`, `.+` or empty, the values are returned
+    // in the `include` order (incl. missing values with zero frequency if minFreq is 0).
+    // This is the same as KonText's word list calculation.
+    int complete);
 
 /**
  * @brief Based on provided query, return at most `limit` sentences matching the query.

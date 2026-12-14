@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <random>
 #include <vector>
+#include <unordered_set>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -422,6 +423,57 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, Co
     delete subc;
     delete corp;
 
+    return ans;
+}
+
+ConcDistribRetval conc_distribution(
+    const char* corpusPath, const char* subcPath, ConcSpec spec, int resolution, ConcCacheArgs cc
+) {
+    ConcDistribRetval ans;
+    ans.begs = nullptr;
+    ans.freqs = nullptr;
+    ans.concSize = 0;
+    ans.err = nullptr;
+    ans.concCache.status = CONC_CACHE_NONE;
+    ans.concCache.err = nullptr;
+    ans.concCache.loadedOps = 0;
+    ans.errOp = 0;
+    ans.errOpKind = 0;
+    Corpus* corp = nullptr;
+    SubCorpus* subc = nullptr;
+    Concordance* conc = nullptr;
+    vector<PosInt>* xbegs = new vector<PosInt>();
+    vector<PosInt>* xfreqs = new vector<PosInt>();
+    try {
+        if (resolution < 1) {
+            throw std::invalid_argument("resolution must be a positive number");
+        }
+        corp = new Corpus(string(corpusPath));
+        if (subcPath && *subcPath != '\0') {
+            subc = new SubCorpus(corp, subcPath);
+        }
+        conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ans.concCache);
+        ans.concSize = conc->size();
+        vector<int> vals(resolution, 0);
+        vector<int> begs(resolution, 0);
+        if (conc->size() > 0) {
+            // (the amplitude has no effect on non-normalized values)
+            conc->distribution(vals, begs, 101, false);
+        }
+        xbegs->assign(begs.begin(), begs.end());
+        xfreqs->assign(vals.begin(), vals.end());
+        ans.begs = xbegs;
+        ans.freqs = xfreqs;
+
+    } catch (std::exception &e) {
+        delete xbegs;
+        delete xfreqs;
+        ans.err = strdup(e.what());
+        set_op_error(e, ans.errOp, ans.errOpKind);
+    }
+    delete conc;
+    delete subc;
+    delete corp;
     return ans;
 }
 
@@ -1215,6 +1267,85 @@ static PosInt freq_file_num_entries(const string &freqPath, const char *frqType)
     return -1;
 }
 
+static vector<string> split_wordlist_values(const char* values) {
+    vector<string> ans;
+    if (values == nullptr || *values == '\0') {
+        return ans;
+    }
+    std::stringstream input(values);
+    string item;
+    while (std::getline(input, item, '\v')) {
+        ans.push_back(item);
+    }
+    return ans;
+}
+
+static string format_wordlist_item(const string &value, double frq) {
+    std::ostringstream oss;
+    oss.precision(17);
+    oss << value << '\v' << frq;
+    return oss.str();
+}
+
+/**
+ * complete_wordlist is a word list calculation equivalent to the one
+ * of KonText (bgcalc.wordlist) - all the matching values in the lexicon
+ * order, exact frequencies (no rounding/truncation of e.g. ARF).
+ */
+static void complete_wordlist(
+    PosAttr* pa, const char* pattern, Frequency* freq,
+    const vector<string> &include, const vector<string> &exclude,
+    PosInt minFreq, PosInt maxFreq, PosInt maxItems, const char* nonWordRe,
+    vector<string> &out, NumOfPos &totalTypes, NumOfPos &totalFreq
+) {
+    std::unordered_set<string> includeSet(include.begin(), include.end());
+    std::unordered_set<string> excludeSet(exclude.begin(), exclude.end());
+    auto add = [&](const string &value, double frq) {
+        if (frq < minFreq || (maxFreq > 0 && frq > maxFreq)) {
+            return;
+        }
+        if (maxItems > 0 && (PosInt)out.size() >= maxItems) {
+            throw WordListUserError(
+                "too many word list items (max. " + to_string(maxItems) + ")");
+        }
+        out.push_back(format_wordlist_item(value, frq));
+        totalTypes++;
+        totalFreq += (NumOfPos)frq;
+    };
+    const string pat(pattern != nullptr ? pattern : "");
+    if (!include.empty() && (pat == ".*" || pat == ".+" || pat.empty())) {
+        // a word list just for the given values
+        for (const string &value : include) {
+            int id = pa->str2id(value.c_str());
+            double frq = id < 0 ? 0 : freq->freq(id);
+            if (!value.empty() && excludeSet.find(value) == excludeSet.end()) {
+                add(value, frq);
+            }
+        }
+        return;
+    }
+    Generator<int>* gen = pa->regexp2ids(pat.c_str(), false, nonWordRe);
+    try {
+        while (!gen->end()) {
+            int id = gen->next();
+            double frq = freq->freq(id);
+            if (frq == 0) {
+                continue;
+            }
+            const string value(pa->id2str(id));
+            if ((includeSet.empty() || includeSet.find(value) != includeSet.end()) &&
+                    excludeSet.find(value) == excludeSet.end()) {
+                add(value, frq);
+            }
+        }
+
+    } catch (...) {
+        delete gen;
+        throw;
+    }
+    delete gen;
+}
+
 WordListRetval word_list(
     const char* corpusPath,
     const char* subcPath,
@@ -1223,7 +1354,11 @@ WordListRetval word_list(
     const char* sortBy,
     PosInt minFreq,
     PosInt maxFreq,
-    PosInt maxItems
+    PosInt maxItems,
+    int excludeNonWords,
+    const char* include,
+    const char* exclude,
+    int complete
 ) {
     WordListRetval ans {nullptr, 0, 0, nullptr, 0};
     Corpus* corp = nullptr;
@@ -1272,14 +1407,22 @@ WordListRetval word_list(
         freq = pa->get_stat(sortBy);
         items = new vector<string>();
         vector<Frequency*> addfreqs;
-        vector<string> whitelist;
-        vector<string> blacklist;
+        vector<string> whitelist = split_wordlist_values(include);
+        vector<string> blacklist = split_wordlist_values(exclude);
+        string nonWordRe = excludeNonWords ? corp->get_conf("NONWORDRE") : "";
         NumOfPos totalTypes = 0;
         NumOfPos totalFreq = 0;
-        wordlist(
-            pa, pattern, addfreqs, freq, whitelist, blacklist,
-            minFreq, maxFreq, maxItems, nullptr,
-            *items, totalTypes, totalFreq);
+        if (complete) {
+            complete_wordlist(
+                pa, pattern, freq, whitelist, blacklist, minFreq, maxFreq, maxItems,
+                nonWordRe.empty() ? nullptr : nonWordRe.c_str(), *items, totalTypes, totalFreq);
+
+        } else {
+            wordlist(
+                pa, pattern, addfreqs, freq, whitelist, blacklist,
+                minFreq, maxFreq, maxItems, nonWordRe.empty() ? nullptr : nonWordRe.c_str(),
+                *items, totalTypes, totalFreq);
+        }
         ans.items = static_cast<void*>(items);
         ans.totalTypes = totalTypes;
         ans.totalFreq = totalFreq;
