@@ -67,6 +67,43 @@ func TestJSONDecoding(t *testing.T) {
 func TestValidateOK(t *testing.T) {
 	assert.NoError(t, Validate(sampleChain(), testVC))
 	assert.NoError(t, Validate(FromQuery("[word=\"x\"]"), ValidationContext{}))
+	assert.NoError(t, Validate(
+		[]Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "intercorp_v16_en"}}, testVC))
+}
+
+func TestFilterAlignedCacheKey(t *testing.T) {
+	a := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en"}}
+	b := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_de"}}
+	assert.NotEqual(t, CacheQuery(a), CacheQuery(b))
+	assert.NotEqual(t, CacheQuery(a), CacheQuery(a[:1]))
+	assert.Equal(t, "[] | filterAligned(ic_en)", Describe(a))
+}
+
+func TestSwitchAligned(t *testing.T) {
+	a := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwitchAligned, Corpus: "ic_en"}}
+	b := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en"}}
+	assert.NotEqual(t, CacheQuery(a), CacheQuery(b))
+	assert.Equal(t, "[] | switchAligned(ic_en)", Describe(a))
+	assert.Equal(t, "ic_en", ActiveCorpus(a))
+	assert.Equal(t, "", ActiveCorpus(b))
+	assert.Equal(t, "ic_cs", ActiveCorpus(append(a, Op{Op: OpSwitchAligned, Corpus: "ic_cs"})))
+
+	// operations after the switch are validated against the aligned corpus
+	enSort := append(append([]Op{}, a...), Op{Op: OpSort, Levels: []SortLevel{{Attr: "en_tag", Ctx: "0"}}})
+	assert.Error(t, Validate(append([]Op{}, enSort[1:]...), testVC)) // (not starting with a query)
+	err := Validate(enSort, testVC)
+	assert.NoError(t, err) // unknown attributes of the aligned corpus = no check
+	vc := testVC
+	vc.AlignedAttrs = func(corpus string) ([]string, []string) { return []string{"word", "en_tag"}, []string{"s"} }
+	assert.NoError(t, Validate(enSort, vc))
+	vc.AlignedAttrs = func(corpus string) ([]string, []string) { return []string{"word"}, []string{"s"} }
+	opErr, ok := AsOpError(Validate(enSort, vc))
+	require.True(t, ok)
+	assert.Equal(t, 2, opErr.Index)
+	// ... while operations before the switch use the main corpus
+	csSort := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSort, Levels: []SortLevel{{Attr: "en_tag", Ctx: "0"}}}, a[1]}
+	_, ok = AsOpError(Validate(csSort, vc))
+	assert.True(t, ok)
 }
 
 func TestValidateErrors(t *testing.T) {
@@ -93,6 +130,12 @@ func TestValidateErrors(t *testing.T) {
 		{"shuffle no seed", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpShuffle}}, 1, ErrCodeInvalidOp},
 		{"unknown struct", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFirstInStruct, Struct: "foo"}}, 1, ErrCodeInvalidOp},
 		{"swap zero", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwapKwicColl}}, 1, ErrCodeInvalidOp},
+		{"aligned missing corpus", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned}}, 1, ErrCodeInvalidOp},
+		{"aligned path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "../foo"}}, 1, ErrCodeInvalidOp},
+		{"aligned abs path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "/reg/foo"}}, 1, ErrCodeInvalidOp},
+		{"aligned extra field", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en", Struct: "s"}}, 1, ErrCodeInvalidOp},
+		{"switch missing corpus", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwitchAligned}}, 1, ErrCodeInvalidOp},
+		{"switch path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwitchAligned, Corpus: "../foo"}}, 1, ErrCodeInvalidOp},
 		{"unexpected field", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpRemoveNested, Size: 10}}, 1, ErrCodeInvalidOp},
 		{"too many", make([]Op, 11), 10, ErrCodeLimitExceeded},
 	}

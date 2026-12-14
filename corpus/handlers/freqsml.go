@@ -115,7 +115,7 @@ func (a *Actions) FreqsML(ctx *gin.Context) {
 	}
 	levels, err := args.resolveLevels()
 	if err == nil {
-		err = concops.ValidateFreqLevels(levels, freqCritValidation(queryProps.corpusConf))
+		err = concops.ValidateFreqLevels(levels, freqCritValidation(queryProps.activeConf))
 	}
 	if err == nil && args.MaxItems <= 0 {
 		err = errors.New("maxItems must be a positive number")

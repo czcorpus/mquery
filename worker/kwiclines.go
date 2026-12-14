@@ -46,6 +46,8 @@ func (w *Worker) kwicLines(args rdb.ConcordanceArgs) results.Concordance {
 			CtxAttrs: view.CtxAttrs,
 			Structs:  view.Structs,
 			Refs:     view.Refs,
+			// note: the aligned corpus is resolved by Manatee via the registry
+			AlignedCorpus: view.AlignedCorpus,
 		},
 		args.RowsOffset,
 		args.MaxItems,
@@ -67,6 +69,7 @@ func (w *Worker) kwicLines(args rdb.ConcordanceArgs) results.Concordance {
 		return ans
 	}
 	ans.KWICLines = lines.Lines
+	ans.AlignedCorpora = lines.AlignedCorpora
 	ans.ConcSize = lines.ConcSize
 	ans.CorpusSize = lines.CorpusSize
 	if args.SubcPath != "" {

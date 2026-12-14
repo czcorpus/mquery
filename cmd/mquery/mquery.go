@@ -271,6 +271,7 @@ func main() {
 
 	log.Info().Msg("Starting MQuery")
 	cnf.ValidateAndDefaults(conf)
+	setupManateeRegistry(conf.CorporaSetup.RegistryDir)
 
 	switch action {
 	case "server":
@@ -281,4 +282,22 @@ func main() {
 		log.Fatal().Msgf("Unknown action %s", action)
 	}
 
+}
+
+// setupManateeRegistry makes Manatee search for corpora referred just by their
+// names (aligned corpora - e.g. in `within corp2: [...]` queries, filterAligned
+// operation, aligned concordance lines) in the configured registry directory
+// first (Manatee reads the MANATEE_REGISTRY variable whenever it opens
+// a corpus by name; otherwise, a compiled-in default is used).
+func setupManateeRegistry(registryDir string) {
+	curr := os.Getenv("MANATEE_REGISTRY")
+	value := registryDir
+	if curr != "" && curr != registryDir {
+		value = registryDir + ":" + curr
+	}
+	if err := os.Setenv("MANATEE_REGISTRY", value); err != nil {
+		log.Error().Err(err).Msg("failed to set MANATEE_REGISTRY")
+		return
+	}
+	log.Info().Str("value", value).Msg("set MANATEE_REGISTRY for resolving aligned corpora")
 }

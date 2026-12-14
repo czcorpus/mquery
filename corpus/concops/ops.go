@@ -38,6 +38,8 @@ const (
 	OpRemoveNested  OpType = "removeNested"
 	OpFirstInStruct OpType = "firstInStruct"
 	OpSwapKwicColl  OpType = "swapKwicColl"
+	OpFilterAligned OpType = "filterAligned"
+	OpSwitchAligned OpType = "switchAligned"
 )
 
 // DefaultFilterRank is used for filters with unspecified rank
@@ -99,6 +101,16 @@ type Op struct {
 
 	// Coll is a collocation (filter) number (swapKwicColl)
 	Coll int `json:"coll,omitempty"`
+
+	// Corpus is an ID of an aligned corpus:
+	//   - filterAligned removes lines without a respective aligned segment
+	//     in the corpus (KonText's `X` operation used for aligned corpora
+	//     without a query)
+	//   - switchAligned makes the aligned corpus the active one - subsequent
+	//     operations, KWIC lines and statistics (freqs, colls) refer to it
+	//     (KonText's `x-` operation; the KWIC of a line is the whole aligned
+	//     segment)
+	Corpus string `json:"corpus,omitempty"`
 } // @name ConcOp
 
 // EffectiveRank returns filter rank with the default applied
@@ -161,6 +173,10 @@ func Describe(ops []Op) string {
 			items[i] = fmt.Sprintf("firstInStruct(%s)", op.Struct)
 		case OpSwapKwicColl:
 			items[i] = fmt.Sprintf("swapKwicColl(%d)", op.Coll)
+		case OpFilterAligned:
+			items[i] = fmt.Sprintf("filterAligned(%s)", op.Corpus)
+		case OpSwitchAligned:
+			items[i] = fmt.Sprintf("switchAligned(%s)", op.Corpus)
 		default:
 			items[i] = string(op.Op)
 		}

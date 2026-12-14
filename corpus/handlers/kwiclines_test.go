@@ -52,7 +52,7 @@ func TestKWICViewValues(t *testing.T) {
 
 func TestKWICViewInvalid(t *testing.T) {
 	for _, kv := range []kwicViewArgs{
-		{LeftCtx: "a,foo"},
+		{LeftCtx: "a,../foo"},
 		{RightCtx: "x"},
 		{Structs: "p,<g>"},
 		{Structs: "p,"},
@@ -94,4 +94,15 @@ func TestBindKWICViewArgs(t *testing.T) {
 	require.True(t, bindArgs(ctx2, &args2))
 	assert.Equal(t, "#,doc.id", args2.Refs)
 	assert.Equal(t, "-1:s", args2.LeftCtx)
+}
+
+func TestValidKWICCtx(t *testing.T) {
+	for _, v := range []string{"-5", "1:s", "a,intercorp_v16_cs", "a,ic_en"} {
+		assert.True(t, validKWICCtx(v), v)
+	}
+	for _, v := range []string{"a,", "a,../foo", "a,/reg/foo", "a", "x"} {
+		assert.False(t, validKWICCtx(v), v)
+	}
+	assert.Equal(t, "ic_en", alignedCtxCorpus("a,ic_en"))
+	assert.Equal(t, "", alignedCtxCorpus("-5"))
 }

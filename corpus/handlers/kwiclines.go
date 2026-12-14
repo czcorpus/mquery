@@ -60,6 +60,32 @@ type kwicViewArgs struct {
 	Structs string `form:"structs" json:"structs"`
 	// Refs are references attached to lines (e.g. `#,doc.id,=doc.title`)
 	Refs string `form:"refs" json:"refs"`
+
+	// AlignedCorpus - if set, lines of the aligned corpus are returned instead
+	// of the main ones; the view arguments then apply to the aligned corpus.
+	// The corpus does not have to be part of the concordance (e.g. via
+	// `within corp2: [...]`) - in such case, it is added (the same way
+	// KonText does it for aligned corpora without a query)
+	AlignedCorpus string `form:"alignedCorpus" json:"alignedCorpus"`
+}
+
+// alignedCtxCorpus returns a corpus name of Manatee's aligned segment
+// context (`a,corpname`; the whole aligned segment - used by KonText
+// for parallel corpora) or an empty string for other contexts
+func alignedCtxCorpus(ctx string) string {
+	if name, ok := strings.CutPrefix(ctx, "a,"); ok {
+		return name
+	}
+	return ""
+}
+
+// validKWICCtx tests whether ctx is a supported KWIC context
+// (a context position or an aligned segment context)
+func validKWICCtx(ctx string) bool {
+	if name := alignedCtxCorpus(ctx); name != "" {
+		return concops.ValidCorpusName(name)
+	}
+	return concops.ValidCtxPos(ctx)
 }
 
 func (kv kwicViewArgs) isEmpty() bool {
@@ -108,10 +134,10 @@ func (kv kwicViewArgs) toArgs(conf *corpus.MQCorpusSetup, contextWidth int) (*rd
 	if ans.CtxAttrs == "" {
 		ans.CtxAttrs = ans.Attrs
 	}
-	if !concops.ValidCtxPos(ans.LeftCtx) {
+	if !validKWICCtx(ans.LeftCtx) {
 		return nil, fmt.Errorf("invalid `leftCtx`: %q", ans.LeftCtx)
 	}
-	if !concops.ValidCtxPos(ans.RightCtx) {
+	if !validKWICCtx(ans.RightCtx) {
 		return nil, fmt.Errorf("invalid `rightCtx`: %q", ans.RightCtx)
 	}
 	posAttrs := corpusPosAttrIDs(conf)
@@ -140,7 +166,7 @@ func validateKWICLinesCombination(args *concordanceReq) error {
 	if args.Format != concFormatKWICLines {
 		if !args.kwicViewArgs.isEmpty() {
 			return errors.New(
-				"arguments leftCtx, rightCtx, attrs, ctxAttrs, structs and refs require format=kwiclines")
+				"arguments leftCtx, rightCtx, attrs, ctxAttrs, structs, refs and alignedCorpus require format=kwiclines")
 		}
 		return nil
 	}

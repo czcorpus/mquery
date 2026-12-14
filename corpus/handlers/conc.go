@@ -21,6 +21,7 @@ package handlers
 import (
 	"fmt"
 	"github.com/czcorpus/mquery/corpus"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/corpus/transform"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
@@ -87,7 +88,7 @@ func (a *Actions) SyntaxConcordance(ctx *gin.Context) {
 				MaxItems:          queryProps.corpusConf.MaximumRecords,
 				MaxContext:        ConcordanceMaxWidth,
 				Shuffle:           true,
-				ViewContextStruct: queryProps.corpusConf.ViewContextStruct,
+				ViewContextStruct: queryProps.activeConf.ViewContextStruct,
 			}
 		},
 		func(args *rdb.ConcordanceArgs) error {
@@ -238,8 +239,8 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 		args.concSpecArgs,
 		args.Format,
 		func(queryProps queryProps) rdb.ConcordanceArgs {
-			view := mkViewArgs(queryProps.corpusConf, args.ShowMarkup, args.ShowTextProps)
-			contextStruct := queryProps.corpusConf.ViewContextStruct
+			view := mkViewArgs(queryProps.activeConf, args.ShowMarkup, args.ShowTextProps)
+			contextStruct := queryProps.activeConf.ViewContextStruct
 			if args.ContextStruct != nil {
 				contextStruct = *args.ContextStruct
 			}
@@ -250,7 +251,7 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 				CollQuery:         args.Coll,
 				CollLftCtx:        collLftCtx,
 				CollRgtCtx:        collRgtCtx,
-				Attrs:             queryProps.corpusConf.PosAttrs.GetIDs(),
+				Attrs:             queryProps.activeConf.PosAttrs.GetIDs(),
 				ParentIdxAttr:     queryProps.corpusConf.SyntaxConcordance.ParentAttr,
 				ShowStructs:       view.showStructs,
 				ShowRefs:          view.showRefs,
@@ -265,10 +266,32 @@ func (a *Actions) Concordance(ctx *gin.Context) {
 			if args.Format != concFormatKWICLines {
 				return nil
 			}
+			// the corpus the chain refers to (possibly switched to an aligned one)
+			viewConf := a.conf.GetCorp(ctx.Param("corpusId"))
+			viewCorpus := args.AlignedCorpus
+			if viewCorpus == "" {
+				viewCorpus = concops.ActiveCorpus(cArgs.Ops)
+			}
+			if viewCorpus != "" {
+				var err error
+				if viewConf, err = a.alignedCorpusConf(ctx, viewCorpus); err != nil {
+					return err
+				}
+			}
 			var err error
-			cArgs.KWICView, err = args.kwicViewArgs.toArgs(
-				a.conf.GetCorp(ctx.Param("corpusId")), args.ContextWidth)
-			return err
+			cArgs.KWICView, err = args.kwicViewArgs.toArgs(viewConf, args.ContextWidth)
+			if err != nil {
+				return err
+			}
+			// aligned segment contexts refer to (other) aligned corpora
+			for _, c := range []string{cArgs.KWICView.LeftCtx, cArgs.KWICView.RightCtx} {
+				if name := alignedCtxCorpus(c); name != "" && name != viewConf.ID {
+					if _, err := a.alignedCorpusConf(ctx, name); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
 		},
 	)
 }
@@ -321,12 +344,12 @@ func (a *Actions) Sentences(ctx *gin.Context) {
 		args.concSpecArgs,
 		args.Format,
 		func(queryProps queryProps) rdb.ConcordanceArgs {
-			view := mkViewArgs(queryProps.corpusConf, args.ShowMarkup, args.ShowTextProps)
+			view := mkViewArgs(queryProps.activeConf, args.ShowMarkup, args.ShowTextProps)
 			return rdb.ConcordanceArgs{
 				CorpusPath:        a.conf.GetRegistryPath(queryProps.corpusConf.ID),
 				SubcPath:          queryProps.savedSubcorpus,
 				Ops:               queryProps.ops,
-				Attrs:             queryProps.corpusConf.PosAttrs.GetIDs(),
+				Attrs:             queryProps.activeConf.PosAttrs.GetIDs(),
 				ShowStructs:       view.showStructs,
 				ShowRefs:          view.showRefs,
 				ParentIdxAttr:     queryProps.corpusConf.SyntaxConcordance.ParentAttr,
@@ -334,7 +357,7 @@ func (a *Actions) Sentences(ctx *gin.Context) {
 				MaxItems:          queryProps.corpusConf.MaximumRecords,
 				MaxContext:        ConcordanceMaxWidth,
 				Shuffle:           queryProps.plainQuery && !bool(args.NoShuffle),
-				ViewContextStruct: queryProps.corpusConf.ViewContextStruct,
+				ViewContextStruct: queryProps.activeConf.ViewContextStruct,
 			}
 		},
 		func(args *rdb.ConcordanceArgs) error {
@@ -443,20 +466,18 @@ func (a *Actions) TermFrequency(ctx *gin.Context) {
 		respondWithQueryPropsError(ctx, queryProps)
 		return
 	}
-	argsBuilder := func(conf *corpus.MQCorpusSetup) rdb.TermFrequencyArgs {
-		return rdb.TermFrequencyArgs{
-			CorpusPath:        a.conf.GetRegistryPath(conf.ID),
-			SubcPath:          queryProps.savedSubcorpus,
-			Ops:               queryProps.ops,
-			Attrs:             conf.PosAttrs.GetIDs(),
-			ParentIdxAttr:     conf.SyntaxConcordance.ParentAttr,
-			RowsOffset:        0, // TODO
-			MaxItems:          1,
-			MaxContext:        termFreqContext,
-			ViewContextStruct: conf.ViewContextStruct,
-		}
+	args := rdb.TermFrequencyArgs{
+		CorpusPath: a.conf.GetRegistryPath(queryProps.corpusConf.ID),
+		SubcPath:   queryProps.savedSubcorpus,
+		Ops:        queryProps.ops,
+		// (lines refer to the active corpus - possibly an aligned one)
+		Attrs:             queryProps.activeConf.PosAttrs.GetIDs(),
+		ParentIdxAttr:     queryProps.corpusConf.SyntaxConcordance.ParentAttr,
+		RowsOffset:        0, // TODO
+		MaxItems:          1,
+		MaxContext:        termFreqContext,
+		ViewContextStruct: queryProps.activeConf.ViewContextStruct,
 	}
-	args := argsBuilder(queryProps.corpusConf)
 	var ok bool
 	if args.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
 		return

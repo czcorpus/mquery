@@ -57,6 +57,10 @@ type queryProps struct {
 
 	err        error
 	corpusConf *corpus.MQCorpusSetup
+
+	// activeConf is a configuration of the corpus the concordance refers
+	// to: corpusConf or an aligned corpus (see concops.OpSwitchAligned)
+	activeConf *corpus.MQCorpusSetup
 	status     int
 }
 
@@ -127,10 +131,32 @@ func (a *Actions) determineQueryProps(ctx *gin.Context, spec concSpecArgs) query
 	if attrs := corpusPosAttrIDs(corpusConf); len(attrs) > 0 {
 		vc.PosAttrs = attrs
 	}
+	vc.AlignedAttrs = func(corpusID string) ([]string, []string) {
+		if conf := a.conf.GetCorp(corpusID); conf != nil {
+			if attrs := corpusPosAttrIDs(conf); len(attrs) > 0 {
+				return attrs, nil
+			}
+		}
+		return nil, nil
+	}
 	if err := concops.Validate(ops, vc); err != nil {
 		ans.err = err
 		ans.status = http.StatusBadRequest
 		return ans
+	}
+	ans.activeConf = corpusConf
+	for i, op := range ops {
+		if op.Op == concops.OpFilterAligned || op.Op == concops.OpSwitchAligned {
+			alConf, err := a.alignedCorpusConf(ctx, op.Corpus)
+			if err != nil {
+				ans.err = &concops.OpError{Index: i, Code: concops.ErrCodeInvalidOp, Msg: err.Error()}
+				ans.status = http.StatusBadRequest
+				return ans
+			}
+			if op.Op == concops.OpSwitchAligned {
+				ans.activeConf = alConf
+			}
+		}
 	}
 	subc := spec.Subcorpus
 	if subc != "" {
@@ -312,4 +338,20 @@ func GetCTXStoredTimeout(ctx *gin.Context) time.Duration {
 		return 0
 	}
 	return v
+}
+
+// alignedCorpusConf returns a configuration of an aligned corpus referred
+// by a request (Manatee opens aligned corpora by their names in the registry
+// directory). An error is returned for invalid names, unknown corpora and
+// corpora the user cannot access.
+func (a *Actions) alignedCorpusConf(ctx *gin.Context, corpusID string) (*corpus.MQCorpusSetup, error) {
+	if !concops.ValidCorpusName(corpusID) {
+		return nil, fmt.Errorf("invalid aligned corpus: %q", corpusID)
+	}
+	conf := a.conf.GetCorp(corpusID)
+	if conf == nil || !a.canAccessCorpusConf(ctx, conf) {
+		// note: inaccessible corpora are reported the same way as unknown ones
+		return nil, fmt.Errorf("aligned corpus not available: %s", corpusID)
+	}
+	return conf, nil
 }

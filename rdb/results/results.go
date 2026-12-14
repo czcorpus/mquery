@@ -448,6 +448,10 @@ type Concordance struct {
 	// KWICLines form are requested
 	KWICLines []mango.KWICLine
 
+	// AlignedCorpora are aligned corpora which are part of the concordance
+	// (filled only along with KWICLines)
+	AlignedCorpora []string
+
 	ConcSize   int
 	Corpname   string
 	CorpusSize int
@@ -493,8 +497,11 @@ type KWICLinesResponse struct {
 	// SubcSize is the subcorpus size (only if a subcorpus is involved)
 	SubcSize int `json:"subcSize,omitempty"`
 	// IPM is relative to the subcorpus size if a subcorpus is involved
-	IPM        float64        `json:"ipm"`
-	ResultType rdb.ResultType `json:"resultType"`
+	IPM float64 `json:"ipm"`
+	// AlignedCorpora are aligned corpora which are part of the concordance
+	// (e.g. via `within corp2: [...]`)
+	AlignedCorpora []string       `json:"alignedCorpora"`
+	ResultType     rdb.ResultType `json:"resultType"`
 } // @name KWICLinesResponse
 
 // AsKWICLinesResponse exports the concordance with lines
@@ -518,13 +525,14 @@ func (res Concordance) AsKWICLinesResponse() KWICLinesResponse {
 		lines[i].Refs = nonNil(lines[i].Refs)
 	}
 	return KWICLinesResponse{
-		Lines:      lines,
-		ConcSize:   res.ConcSize,
-		Corpname:   res.Corpname,
-		CorpusSize: res.CorpusSize,
-		SubcSize:   res.SubcSize,
-		IPM:        res.ipm(),
-		ResultType: res.Type(),
+		Lines:          lines,
+		ConcSize:       res.ConcSize,
+		Corpname:       res.Corpname,
+		CorpusSize:     res.CorpusSize,
+		SubcSize:       res.SubcSize,
+		IPM:            res.ipm(),
+		AlignedCorpora: nonNil(res.AlignedCorpora),
+		ResultType:     res.Type(),
 	}
 }
 
