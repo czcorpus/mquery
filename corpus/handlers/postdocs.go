@@ -131,3 +131,14 @@ func textTypesPostDoc() {}
 // @Failure      400 {object} concops.OpError
 // @Router       /freqs-ml/{corpusId} [post]
 func freqsMLPostDoc() {}
+
+// wordListPostDoc godoc
+// @Summary      WordList (POST)
+// @Description  Word list with additional options: excluding non-words (corpus NONWORDRE), lists of included/excluded values and complete word lists (all the matching values in the lexicon order with exact frequencies, the same as KonText's word lists). See the GET variant for details.
+// @Accept       json
+// @Produce      json
+// @Param        corpusId path string true "An ID of a corpus to search in"
+// @Param        request body WordListRequest true "Word list arguments"
+// @Success      200 {object} results.WordListResponse
+// @Router       /word-list/{corpusId} [post]
+func wordListPostDoc() {}

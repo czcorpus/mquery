@@ -94,6 +94,11 @@ type WordListArgs struct {
 	MinFreq    int64
 	MaxFreq    int64
 	MaxItems   int
+
+	ExcludeNonWords bool
+	Include         []string
+	Exclude         []string
+	Complete        bool
 }
 
 // --------------

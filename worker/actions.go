@@ -439,6 +439,12 @@ func (w *Worker) wordList(args rdb.WordListArgs) results.WordList {
 	wl, err := mango.GetWordList(
 		args.CorpusPath, args.SubcPath, args.Attr, args.Pattern, args.SortBy,
 		args.MinFreq, args.MaxFreq, args.MaxItems,
+		mango.WordListOpts{
+			ExcludeNonWords: args.ExcludeNonWords,
+			Include:         args.Include,
+			Exclude:         args.Exclude,
+			Complete:        args.Complete,
+		},
 	)
 	if err != nil {
 		ans.Error = err
