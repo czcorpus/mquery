@@ -57,6 +57,10 @@ type queryProps struct {
 
 	err        error
 	corpusConf *corpus.MQCorpusSetup
+
+	// activeConf is a configuration of the corpus the concordance refers
+	// to: corpusConf or an aligned corpus (see concops.OpSwitchAligned)
+	activeConf *corpus.MQCorpusSetup
 	status     int
 }
 
@@ -127,17 +131,30 @@ func (a *Actions) determineQueryProps(ctx *gin.Context, spec concSpecArgs) query
 	if attrs := corpusPosAttrIDs(corpusConf); len(attrs) > 0 {
 		vc.PosAttrs = attrs
 	}
+	vc.AlignedAttrs = func(corpusID string) ([]string, []string) {
+		if conf := a.conf.GetCorp(corpusID); conf != nil {
+			if attrs := corpusPosAttrIDs(conf); len(attrs) > 0 {
+				return attrs, nil
+			}
+		}
+		return nil, nil
+	}
 	if err := concops.Validate(ops, vc); err != nil {
 		ans.err = err
 		ans.status = http.StatusBadRequest
 		return ans
 	}
+	ans.activeConf = corpusConf
 	for i, op := range ops {
-		if op.Op == concops.OpFilterAligned {
-			if _, err := a.alignedCorpusConf(ctx, op.Corpus); err != nil {
+		if op.Op == concops.OpFilterAligned || op.Op == concops.OpSwitchAligned {
+			alConf, err := a.alignedCorpusConf(ctx, op.Corpus)
+			if err != nil {
 				ans.err = &concops.OpError{Index: i, Code: concops.ErrCodeInvalidOp, Msg: err.Error()}
 				ans.status = http.StatusBadRequest
 				return ans
+			}
+			if op.Op == concops.OpSwitchAligned {
+				ans.activeConf = alConf
 			}
 		}
 	}

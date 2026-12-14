@@ -25,6 +25,7 @@
 #include "query/cqpeval.hh"
 #include "mango.h"
 #include <string.h>
+#include <algorithm>
 #include <stdio.h>
 #include <iostream>
 #include <memory>
@@ -130,7 +131,7 @@ static string str_or_empty(const char* s) {
  * The calls are the same as in KonText's legacy backend
  * (lib/conclib/pyconc.py, PyConc.command_*).
  */
-static void apply_op(Concordance* conc, const ConcOp &op) {
+static void apply_op(Concordance* conc, const ConcOp &op, const char* origCorpName) {
     switch (op.type) {
         case CONC_OP_FILTER: {
             int collnum = conc->numofcolls() + 1;
@@ -163,11 +164,30 @@ static void apply_op(Concordance* conc, const ConcOp &op) {
             conc->add_aligned(op.s1);
             conc->filter_aligned(op.s1);
             break;
+        case CONC_OP_SWITCH_ALIGNED:
+            // (KonText's `x-` operation) - the aligned corpus becomes the active one
+            conc->switch_aligned(origCorpName);
+            conc->add_aligned(op.s1);
+            conc->switch_aligned(op.s1);
+            if (strcmp(conc->corp->get_conffile(), op.s1) != 0) {
+                throw std::runtime_error(string("corpus not aligned: ") + op.s1);
+            }
+            break;
         case CONC_OP_QUERY:
             throw std::runtime_error("query operation allowed only at the beginning of the chain");
         default:
             throw std::runtime_error("unsupported operation type " + std::to_string(op.type));
     }
+}
+
+/**
+ * active_corp returns the corpus the concordance positions refer to:
+ * `corp` (the opened corpus) unless the concordance has been switched
+ * to an aligned corpus (CONC_OP_SWITCH_ALIGNED). `opened` is the corpus
+ * (or subcorpus) the concordance has been opened with.
+ */
+static Corpus* active_corp(Concordance* conc, Corpus* opened, Corpus* corp) {
+    return conc->corp != opened ? conc->corp : corp;
 }
 
 /**
@@ -275,7 +295,7 @@ static Concordance* open_conc(
     }
     for (int i = std::max(info.loadedOps, 1); i < spec.numOps; i++) {
         try {
-            apply_op(conc, spec.ops[i]);
+            apply_op(conc, spec.ops[i], corp->get_conffile());
 
         } catch (EvalQueryException &e) {
             delete conc;
@@ -305,7 +325,7 @@ static Concordance* open_conc(
     conc->get_aligned(aligned);
     bool hasAddedAligned = false;
     for (int i = 0; i < spec.numOps; i++) {
-        if (spec.ops[i].type == CONC_OP_FILTER_ALIGNED) {
+        if (spec.ops[i].type == CONC_OP_FILTER_ALIGNED || spec.ops[i].type == CONC_OP_SWITCH_ALIGNED) {
             hasAddedAligned = true;
         }
     }
@@ -617,19 +637,22 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spe
         if (subcPath && *subcPath != '\0') {
             subc = new SubCorpus(corp, subcPath);
             conc = open_conc(subc, spec, cc, ccInfo);
-            subc->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
-            fill_multilevel_norms(subc, fcrit, words, norms);
-            concSize = conc->size();
-            corpSize = corp->size();
-            searchSize = subc->search_size();
-
         } else {
             conc = open_conc(corp, spec, cc, ccInfo);
-            corp->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
-            fill_multilevel_norms(corp, fcrit, words, norms);
-            concSize = conc->size();
+        }
+        Corpus* opened = subc != nullptr ? static_cast<Corpus*>(subc) : corp;
+        // note: in case of a switched aligned corpus, its whole size applies
+        Corpus* fcorp = conc->corp;
+        fcorp->freq_dist(conc->RS(), fcrit, flimit, words, freqs, norms);
+        fill_multilevel_norms(fcorp, fcrit, words, norms);
+        concSize = conc->size();
+        if (fcorp != opened) {
+            corpSize = fcorp->size();
+            searchSize = corpSize;
+
+        } else {
             corpSize = corp->size();
-            searchSize = corp->size();
+            searchSize = subc != nullptr ? subc->search_size() : corp->size();
         }
         FreqsRetval ans {
             static_cast<void*>(xwords),
@@ -854,7 +877,7 @@ KWICRowsRetval conc_examples(
         }
 
         lines = process_kwic_lines(
-            corp, conc, fromLine, limit, maxContext, attrs, structs, refs, refsSplitter, viewContextStruct);
+            active_corp(conc, subc != nullptr ? subc : corp, corp), conc, fromLine, limit, maxContext, attrs, structs, refs, refsSplitter, viewContextStruct);
 
         if (aligned_corps.size() == 2) {
             conc->switch_aligned(aligned_corps[0].c_str());
@@ -1029,7 +1052,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
             std::string halfLeft = "-" + std::to_string(int(std::floor(maxContext / 2.0)));
             std::string halfRight = std::to_string(int(std::ceil(maxContext / 2.0)));
             kl = new KWICLines(
-                corp,
+                active_corp(conc, subc != nullptr ? subc : corp, corp),
                 conc->RS(true, fromLine, fromLine+limit),
                 cppContextStruct.empty() ? halfLeft.c_str() : ("-1:"+cppContextStruct).c_str(),
                 cppContextStruct.empty() ? halfRight.c_str() : ("1:"+cppContextStruct).c_str(),
@@ -1177,17 +1200,23 @@ KWICLinesRetval conc_kwiclines(
             conc->get_aligned(aligned);
             string alignedList;
             for (const string &name : aligned) {
-                if (name != conc->corp->get_conffile()) {
+                if (name != corp->get_conffile()) {
                     alignedList += (alignedList.empty() ? "" : ",") + name;
                 }
             }
             ans.alignedCorpora = strdup(alignedList.c_str());
+            if (alignedCorpus != nullptr && *alignedCorpus != '\0') {
+                // the same as KonText's Kwic.add_aligns: a corpus which is not part
+                // of the concordance is added (if aligned at all); the main corpus
+                // can be selected too (if switched via CONC_OP_SWITCH_ALIGNED)
+                if (std::find(aligned.begin(), aligned.end(), string(alignedCorpus)) == aligned.end()) {
+                    conc->switch_aligned(corp->get_conffile());
+                    conc->add_aligned(alignedCorpus);
+                }
+            }
         }
-        Corpus* linesCorp = corp;
+        Corpus* linesCorp = active_corp(conc, subc != nullptr ? subc : corp, corp);
         if (alignedCorpus != nullptr && *alignedCorpus != '\0') {
-            // the same as KonText's Kwic.add_aligns: a corpus which is not part
-            // of the concordance is added (if aligned at all)
-            conc->add_aligned(alignedCorpus);
             conc->switch_aligned(alignedCorpus);
             if (strcmp(conc->corp->get_conffile(), alignedCorpus) != 0) {
                 throw std::runtime_error(string("corpus not aligned: ") + alignedCorpus);
@@ -1798,10 +1827,11 @@ CollsRetVal collocations(
             subc = new SubCorpus(corp, subcPath);
         }
         conc = open_conc(subc != nullptr ? subc : corp, spec, cc, ans.concCache);
-        ans.corpusSize = corp->size();
+        const bool switched = conc->corp != (subc != nullptr ? static_cast<Corpus*>(subc) : corp);
+        ans.corpusSize = switched ? conc->corp->size() : corp->size();
         ans.concSize = conc->size();
-        ans.searchSize = subc != nullptr ? subc->search_size() : corp->size();
-        if (subc != nullptr) {
+        ans.searchSize = switched ? ans.corpusSize : (subc != nullptr ? subc->search_size() : corp->size());
+        if (subc != nullptr && !switched) {
             // collocation statistics within a subcorpus require the subcorpus
             // "frq" data which can be calculated on demand (once) - just like
             // in case of word lists

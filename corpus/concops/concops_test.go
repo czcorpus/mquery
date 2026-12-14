@@ -79,6 +79,33 @@ func TestFilterAlignedCacheKey(t *testing.T) {
 	assert.Equal(t, "[] | filterAligned(ic_en)", Describe(a))
 }
 
+func TestSwitchAligned(t *testing.T) {
+	a := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwitchAligned, Corpus: "ic_en"}}
+	b := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en"}}
+	assert.NotEqual(t, CacheQuery(a), CacheQuery(b))
+	assert.Equal(t, "[] | switchAligned(ic_en)", Describe(a))
+	assert.Equal(t, "ic_en", ActiveCorpus(a))
+	assert.Equal(t, "", ActiveCorpus(b))
+	assert.Equal(t, "ic_cs", ActiveCorpus(append(a, Op{Op: OpSwitchAligned, Corpus: "ic_cs"})))
+
+	// operations after the switch are validated against the aligned corpus
+	enSort := append(append([]Op{}, a...), Op{Op: OpSort, Levels: []SortLevel{{Attr: "en_tag", Ctx: "0"}}})
+	assert.Error(t, Validate(append([]Op{}, enSort[1:]...), testVC)) // (not starting with a query)
+	err := Validate(enSort, testVC)
+	assert.NoError(t, err) // unknown attributes of the aligned corpus = no check
+	vc := testVC
+	vc.AlignedAttrs = func(corpus string) ([]string, []string) { return []string{"word", "en_tag"}, []string{"s"} }
+	assert.NoError(t, Validate(enSort, vc))
+	vc.AlignedAttrs = func(corpus string) ([]string, []string) { return []string{"word"}, []string{"s"} }
+	opErr, ok := AsOpError(Validate(enSort, vc))
+	require.True(t, ok)
+	assert.Equal(t, 2, opErr.Index)
+	// ... while operations before the switch use the main corpus
+	csSort := []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSort, Levels: []SortLevel{{Attr: "en_tag", Ctx: "0"}}}, a[1]}
+	_, ok = AsOpError(Validate(csSort, vc))
+	assert.True(t, ok)
+}
+
 func TestValidateErrors(t *testing.T) {
 	tests := []struct {
 		name string
@@ -107,6 +134,8 @@ func TestValidateErrors(t *testing.T) {
 		{"aligned path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "../foo"}}, 1, ErrCodeInvalidOp},
 		{"aligned abs path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "/reg/foo"}}, 1, ErrCodeInvalidOp},
 		{"aligned extra field", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpFilterAligned, Corpus: "ic_en", Struct: "s"}}, 1, ErrCodeInvalidOp},
+		{"switch missing corpus", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwitchAligned}}, 1, ErrCodeInvalidOp},
+		{"switch path", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpSwitchAligned, Corpus: "../foo"}}, 1, ErrCodeInvalidOp},
 		{"unexpected field", []Op{{Op: OpQuery, Q: "[]"}, {Op: OpRemoveNested, Size: 10}}, 1, ErrCodeInvalidOp},
 		{"too many", make([]Op, 11), 10, ErrCodeLimitExceeded},
 	}

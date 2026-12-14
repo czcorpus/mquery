@@ -59,6 +59,7 @@ typedef long long int PosInt;
 #define CONC_OP_FIRST_IN_STRUCT 7 // s1 = structure
 #define CONC_OP_SWAP_KWIC_COLL 8  // num = collocation number
 #define CONC_OP_FILTER_ALIGNED 9  // s1 = aligned corpus name (lines without an aligned segment are removed)
+#define CONC_OP_SWITCH_ALIGNED 10 // s1 = aligned corpus name (subsequent operations and results use the aligned corpus)
 
 typedef struct ConcOp {
     int type;

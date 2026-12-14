@@ -98,6 +98,11 @@ type ValidationContext struct {
 	MaxCQLen int
 	PosAttrs []string
 	Structs  []string
+
+	// AlignedAttrs provides positional attributes and structures of
+	// an aligned corpus. It is used for operations following switchAligned
+	// (nil function or nil results = do not check)
+	AlignedAttrs func(corpus string) (posAttrs, structs []string)
 }
 
 func (vc ValidationContext) isPosAttr(name string) bool {
@@ -131,8 +136,28 @@ func Validate(ops []Op, vc ValidationContext) error {
 		if err := validateOp(i, op, vc); err != nil {
 			return err
 		}
+		if op.Op == OpSwitchAligned {
+			// subsequent operations refer to the aligned corpus
+			vc.PosAttrs = nil
+			vc.Structs = nil
+			if vc.AlignedAttrs != nil {
+				vc.PosAttrs, vc.Structs = vc.AlignedAttrs(op.Corpus)
+			}
+		}
 	}
 	return nil
+}
+
+// ActiveCorpus returns the corpus the concordance defined by the chain
+// refers to - i.e. the corpus of the last switchAligned operation or
+// an empty string if the chain does not switch corpora.
+func ActiveCorpus(ops []Op) string {
+	for i := len(ops) - 1; i >= 0; i-- {
+		if ops[i].Op == OpSwitchAligned {
+			return ops[i].Corpus
+		}
+	}
+	return ""
 }
 
 // unexpectedFields lists fields set but not used by the operation
@@ -180,7 +205,7 @@ func validateOp(idx int, op Op, vc ValidationContext) error {
 		allowed = []string{"struct"}
 	case OpSwapKwicColl:
 		allowed = []string{"coll"}
-	case OpFilterAligned:
+	case OpFilterAligned, OpSwitchAligned:
 		allowed = []string{"corpus"}
 	case "":
 		return newOpError(idx, ErrCodeInvalidOp, "missing operation type")
@@ -253,7 +278,7 @@ func validateOp(idx int, op Op, vc ValidationContext) error {
 		}
 		// note: the upper limit is not checked here - collocations come both
 		// from filters and from labeled query positions (`1:[...]`)
-	case OpFilterAligned:
+	case OpFilterAligned, OpSwitchAligned:
 		if !ValidCorpusName(op.Corpus) {
 			return newOpError(idx, ErrCodeInvalidOp, "invalid aligned corpus: %q", op.Corpus)
 		}

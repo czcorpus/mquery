@@ -54,7 +54,7 @@ func canonicalOp(op Op) []any {
 		return []any{op.Op, op.Struct}
 	case OpSwapKwicColl:
 		return []any{op.Op, op.Coll}
-	case OpFilterAligned:
+	case OpFilterAligned, OpSwitchAligned:
 		return []any{op.Op, op.Corpus}
 	default:
 		return []any{op.Op}
