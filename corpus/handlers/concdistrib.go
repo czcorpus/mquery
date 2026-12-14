@@ -23,6 +23,7 @@ import (
 	"net/http"
 
 	"github.com/czcorpus/cnc-gokit/uniresp"
+	"github.com/czcorpus/mquery/corpus/concops"
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"github.com/gin-gonic/gin"
@@ -38,6 +39,9 @@ type concDistribReq struct {
 	// Resolution is the number of equally sized corpus parts (bins)
 	Resolution int `form:"resolution" json:"resolution"`
 } // @name ConcDistributionRequest
+
+// the type is referenced only by the documentation below
+var _ = concops.OpError{}
 
 // ConcDistribution godoc
 // @Summary      ConcDistribution
