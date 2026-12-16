@@ -96,6 +96,9 @@ func (a *Actions) TextTypes(ctx *gin.Context) {
 	if freqArgs.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
 		return
 	}
+	if freqArgs.SubcPath == queryProps.savedSubcorpus && !a.ensureSubcNormsOrFail(ctx, queryProps, attr) {
+		return
+	}
 
 	wait, err := a.radapter.PublishQuery(
 		rdb.Query{

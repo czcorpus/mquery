@@ -183,6 +183,26 @@ func SubcFreqDataExists(subcPath, attr string) (bool, error) {
 	return false, nil
 }
 
+// SubcNormsDataPath returns a path of Manatee's file with sizes (in tokens)
+// of values of a structural attribute `structAttr` within a subcorpus `subcPath`
+// (e.g. for `/a/b/data.subc` and `doc.genre` it returns `/a/b/data.doc.genre.token`).
+func SubcNormsDataPath(subcPath, structAttr string) string {
+	prefix := strings.TrimSuffix(subcPath, filepath.Ext(subcPath))
+	return fmt.Sprintf("%s.%s.token", prefix, structAttr)
+}
+
+// SubcNormsDataExists tests whether sizes of values of a structural
+// attribute `structAttr` within a subcorpus `subcPath` are available.
+// Without them, Manatee cannot calculate text types frequencies.
+func SubcNormsDataExists(subcPath, structAttr string) (bool, error) {
+	path := SubcNormsDataPath(subcPath, structAttr)
+	isf, err := fs.IsFile(path)
+	if err != nil {
+		return false, fmt.Errorf("failed to test subc. norms data file %s: %w", path, err)
+	}
+	return isf, nil
+}
+
 // ------------------------------------------------------------
 
 type QueryHandler interface {

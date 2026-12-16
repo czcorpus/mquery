@@ -99,6 +99,7 @@ func freqCritValidation(conf *corpus.MQCorpusSetup) concops.FreqCritValidation {
 // @Param        MQuery-Conc-Cache header string false "Store the concordance in the concordance cache for the given time (e.g. `60s`, `10m`)."
 // @Success      200 {object} results.FreqsMLResponse
 // @Failure      400 {object} concops.OpError
+// @Failure      500 {object} subcAuxDataError "e.g. failed to prepare text type data of a subcorpus"
 // @Router       /freqs-ml/{corpusId} [get]
 func (a *Actions) FreqsML(ctx *gin.Context) {
 	args := freqsMLReq{
@@ -129,6 +130,10 @@ func (a *Actions) FreqsML(ctx *gin.Context) {
 	}
 	ccTTL, ok := a.concCacheTTL(ctx)
 	if !ok {
+		return
+	}
+	// (Manatee needs norms only for the first level)
+	if !a.ensureSubcNormsOrFail(ctx, queryProps, levels[0].Attr) {
 		return
 	}
 	fcrit := concops.FreqCrit(levels)
