@@ -463,6 +463,16 @@ ConcCalcStartRetval conc_calc_start(const char* corpusPath, const char* subcPath
     return ans;
 }
 
+ConcCalcProgress conc_calc_progress(ConcCalcV calcV) {
+    ConcCalc* calc = static_cast<ConcCalc*>(calcV);
+    ConcCalcProgress ans;
+    ans.err = nullptr;
+    ans.finished = calc->conc->finished() ? 1 : 0;
+    ans.concSize = calc->conc->size();
+    ans.fullSize = calc->conc->fullsize();
+    return ans;
+}
+
 ConcCalcProgress conc_calc_snapshot(ConcCalcV calcV, const char* tmpPath, const char* path) {
     ConcCalc* calc = static_cast<ConcCalc*>(calcV);
     ConcCalcProgress ans;

@@ -40,8 +40,8 @@ type ConcCalc struct {
 	ops []concops.Op
 }
 
-// ConcCalcProgress describes the state of a calculation at the moment
-// of a snapshot
+// ConcCalcProgress describes the state of a calculation
+// (see ConcCalc.Progress and ConcCalc.Snapshot)
 type ConcCalcProgress struct {
 	ConcSize int64
 	FullSize int64
@@ -58,6 +58,20 @@ func StartConcCalc(corpusPath, subcPath string, ops []concops.Op) (*ConcCalc, er
 		return nil, err
 	}
 	return &ConcCalc{ptr: ans.value, ops: ops}, nil
+}
+
+// Progress returns the current state of the calculation. Unlike Snapshot,
+// it does not save anything so it is cheap even for large concordances.
+func (c *ConcCalc) Progress() (ConcCalcProgress, error) {
+	if c.ptr == nil {
+		return ConcCalcProgress{}, errors.New("released concordance calculation")
+	}
+	ans := C.conc_calc_progress(c.ptr)
+	return ConcCalcProgress{
+		ConcSize: int64(ans.concSize),
+		FullSize: int64(ans.fullSize),
+		Finished: ans.finished != 0,
+	}, nil
 }
 
 // Snapshot saves the current state of the concordance to `path` (it is

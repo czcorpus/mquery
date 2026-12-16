@@ -21,6 +21,7 @@ package worker
 import (
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/czcorpus/mquery/corpus/conccache"
@@ -39,6 +40,18 @@ const (
 	asyncFirstSnapshotDelay  = 100 * time.Millisecond
 	asyncSnapshotDelayStep   = 100 * time.Millisecond
 	asyncMaxSnapshotInterval = 2 * time.Second
+
+	// asyncSnapshotCostFactor - each snapshot writes the whole (incomplete)
+	// concordance and blocks the calculation in the meantime. To prevent
+	// large concordances from being slowed down by snapshots, the next one
+	// is created after at least asyncSnapshotCostFactor times the duration
+	// of the last one.
+	asyncSnapshotCostFactor = 10
+
+	// asyncStatusInterval is how often the last known status is sent again.
+	// Saving a large concordance may take longer than asyncStaleLimit
+	// and the calculation must not be considered dead in the meantime.
+	asyncStatusInterval = 5 * time.Second
 
 	asyncStaleLimit = rdb.ConcCalcStaleLimit
 
@@ -116,7 +129,7 @@ func (w *Worker) concordanceAsync(args rdb.ConcordanceArgs, query rdb.Query, t0 
 		return w.publishConcordance(w.concordance(args), query, t0)
 	}
 	if owner {
-		return w.runConcCalc(args, req, key, query, t0)
+		return w.runConcCalc(args, req, ttl, key, query, t0)
 	}
 	return w.publishConcordance(w.awaitConcCalc(args, key, curr), query, t0)
 }
@@ -164,22 +177,96 @@ func (w *Worker) awaitConcCalc(
 	return w.kwicLines(args)
 }
 
+// concCalcReporter reports a status of a running asynchronous calculation.
+// The last reported status is repeated regularly to show that the calculation
+// is still alive.
+type concCalcReporter struct {
+	mu     sync.Mutex
+	last   rdb.ConcCalcStatus
+	closed bool
+	write  func(st rdb.ConcCalcStatus)
+	stop   chan struct{}
+}
+
+func (r *concCalcReporter) run(interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-r.stop:
+			return
+		case <-ticker.C:
+			r.mu.Lock()
+			if !r.closed {
+				r.write(r.last)
+			}
+			r.mu.Unlock()
+		}
+	}
+}
+
+// report writes a status of the running calculation
+func (r *concCalcReporter) report(st rdb.ConcCalcStatus) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return
+	}
+	r.last = st
+	r.write(st)
+}
+
+// finish stops the repeating and writes the final status. No other status
+// is written after that.
+func (r *concCalcReporter) finish(st rdb.ConcCalcStatus) {
+	r.close()
+	r.write(st)
+}
+
+// close stops the repeating (it is safe to call it multiple times)
+func (r *concCalcReporter) close() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.closed {
+		r.closed = true
+		close(r.stop)
+	}
+}
+
+func newConcCalcReporter(interval time.Duration, write func(st rdb.ConcCalcStatus)) *concCalcReporter {
+	ans := &concCalcReporter{
+		last:  rdb.ConcCalcStatus{State: rdb.ConcCalcRunning},
+		write: write,
+		stop:  make(chan struct{}),
+	}
+	go ans.run(interval)
+	return ans
+}
+
+// isSnapshotDue tests whether a new snapshot should be created considering
+// the time since the last one and how long it took to create it.
+func isSnapshotDue(sinceLast, lastDuration time.Duration) bool {
+	return sinceLast >= asyncSnapshotCostFactor*lastDuration
+}
+
 // runConcCalc runs an asynchronous calculation registered by the worker
 func (w *Worker) runConcCalc(
 	args rdb.ConcordanceArgs,
 	req conccache.Request,
+	ttl time.Duration,
 	key string,
 	query rdb.Query,
 	t0 time.Time,
 ) error {
 	statusTTL := w.asyncStatusTTL()
-	setStatus := func(st rdb.ConcCalcStatus) {
+	reporter := newConcCalcReporter(asyncStatusInterval, func(st rdb.ConcCalcStatus) {
 		st.WorkerID = w.ID
 		st.PartialPath = req.PartialPath
 		if err := w.radapter.SetConcCalc(key, st, statusTTL); err != nil {
 			log.Error().Err(err).Str("key", key).Msg("failed to update asynchronous calculation status")
 		}
-	}
+	})
+	defer reporter.close()
 	published := false
 	publish := func(ans results.Concordance) error {
 		if published {
@@ -189,7 +276,7 @@ func (w *Worker) runConcCalc(
 		return w.publishConcordance(ans, query, t0)
 	}
 	fail := func(err error) error {
-		setStatus(rdb.ConcCalcStatus{State: rdb.ConcCalcFailed, Error: err.Error()})
+		reporter.finish(rdb.ConcCalcStatus{State: rdb.ConcCalcFailed, Error: err.Error()})
 		os.Remove(req.PartialPath)
 		if _, ok := concops.AsOpError(err); !ok {
 			err = merror.InternalError{Msg: fmt.Sprintf("query %s: %s", args.AsDescription(), err.Error())}
@@ -207,30 +294,43 @@ func (w *Worker) runConcCalc(
 	limit := time.Now().Add(w.concCache.Conf().AsyncTimeLimit())
 	delay := asyncFirstSnapshotDelay
 	numSnapshots := 0
+	var lastSnapshot time.Time // (the end of the last snapshot)
+	var lastSnapshotDur time.Duration
 	var prog mango.ConcCalcProgress
 	for {
 		time.Sleep(delay)
 		delay = min(delay+asyncSnapshotDelayStep, asyncMaxSnapshotInterval)
+		curr, err := calc.Progress()
+		if err != nil {
+			return fail(fmt.Errorf("failed to get concordance calculation progress: %w", err))
+		}
+		if !curr.Finished && time.Now().After(limit) {
+			calc.Free() // cancels the calculation
+			return fail(merror.TimeoutError{
+				Msg: fmt.Sprintf("concordance calculation time limit exceeded (%v)", w.concCache.Conf().AsyncTimeLimit())})
+		}
+		hasRequiredRows := !published && curr.ConcSize >= requiredRows(args)
+		if !curr.Finished && !hasRequiredRows && !isSnapshotDue(time.Since(lastSnapshot), lastSnapshotDur) {
+			continue
+		}
+		snapshotStart := time.Now()
 		prog, err = calc.Snapshot(req.PartialTmpPath, req.PartialPath)
 		if err != nil {
 			return fail(fmt.Errorf("failed to save concordance snapshot: %w", err))
 		}
+		lastSnapshot = time.Now()
+		lastSnapshotDur = lastSnapshot.Sub(snapshotStart)
 		numSnapshots++
 		if prog.Finished {
 			break
 		}
-		setStatus(rdb.ConcCalcStatus{
+		reporter.report(rdb.ConcCalcStatus{
 			State:    rdb.ConcCalcRunning,
 			ConcSize: prog.ConcSize,
 			FullSize: prog.FullSize,
 		})
 		if !published && prog.ConcSize >= requiredRows(args) {
 			pubErr = publish(w.kwicLinesFrom(args, req.PartialPath))
-		}
-		if time.Now().After(limit) {
-			calc.Free() // cancels the calculation
-			return fail(merror.TimeoutError{
-				Msg: fmt.Sprintf("concordance calculation time limit exceeded (%v)", w.concCache.Conf().AsyncTimeLimit())})
 		}
 	}
 
@@ -240,7 +340,9 @@ func (w *Worker) runConcCalc(
 		Path:         req.Path,
 		TmpPath:      req.TmpPath,
 		MaxStoreSize: req.MaxStoreSize,
-		StoreExpiry:  req.StoreExpiry,
+		// note: req.StoreExpiry counts from the beginning of the calculation
+		// so in case of a long one, the file could be stored already expired
+		StoreExpiry: time.Now().Add(ttl),
 	})
 	cacheStatus := w.finishConcCache(concCacheUsage{req: req}, info)
 	if info.Status != mango.ConcCacheStored {
@@ -259,7 +361,7 @@ func (w *Worker) runConcCalc(
 		ans.Unfinished = false
 		pubErr = publish(ans)
 	}
-	setStatus(rdb.ConcCalcStatus{
+	reporter.finish(rdb.ConcCalcStatus{
 		State:    rdb.ConcCalcFinished,
 		ConcSize: prog.ConcSize,
 		FullSize: prog.FullSize,

@@ -18,7 +18,10 @@
 
 package rdb
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 type Conf struct {
 	Host     string `json:"host"`
@@ -33,6 +36,15 @@ type Conf struct {
 	ChannelResultPrefix    string `json:"channelResultPrefix"`
 	QueryAnswerTimeoutSecs int    `json:"queryAnswerTimeoutSecs"`
 	AllowCustomTimeouts    bool   `json:"allowCustomTimeouts"`
+}
+
+// QueryAnswerTimeout returns a configured (or default) max. time
+// the API server waits for a worker result.
+func (conf *Conf) QueryAnswerTimeout() time.Duration {
+	if conf.QueryAnswerTimeoutSecs == 0 {
+		return DefaultQueryAnswerTimeout
+	}
+	return time.Duration(conf.QueryAnswerTimeoutSecs) * time.Second
 }
 
 func (conf *Conf) ServerInfo() string {

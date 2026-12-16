@@ -257,6 +257,7 @@ func main() {
 
 	} else if action == "test" {
 		cnf.ValidateAndDefaults(conf)
+		conf.LogClientTimeoutRecommendation()
 		log.Info().Msg("config OK")
 		return
 
@@ -275,6 +276,7 @@ func main() {
 
 	switch action {
 	case "server":
+		conf.LogClientTimeoutRecommendation()
 		runApiServer(conf)
 	case "worker":
 		runWorker(conf)
