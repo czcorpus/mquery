@@ -344,7 +344,8 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, Co
  *  1) conc_calc_start starts it,
  *  2) conc_calc_snapshot (called repeatedly) saves the current state
  *     of the concordance to `path` (via `tmpPath` + rename) and reports
- *     its size,
+ *     its size; conc_calc_progress just reports the current state without
+ *     saving anything (i.e. it is cheap even for large concordances),
  *  3) conc_calc_store waits for the calculation and stores the complete
  *     concordance to the cache (see ConcCacheArgs),
  *  4) conc_calc_free releases the calculation (a running one is cancelled).
@@ -367,6 +368,8 @@ typedef struct ConcCalcProgress {
 } ConcCalcProgress;
 
 ConcCalcStartRetval conc_calc_start(const char* corpusPath, const char* subcPath, ConcSpec spec);
+
+ConcCalcProgress conc_calc_progress(ConcCalcV calc);
 
 ConcCalcProgress conc_calc_snapshot(ConcCalcV calc, const char* tmpPath, const char* path);
 

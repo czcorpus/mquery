@@ -59,8 +59,14 @@ func TestConcCalcMatchesSyncCalculation(t *testing.T) {
 	var prev ConcCalcProgress
 	var numPartial int
 	for {
+		state, err := calc.Progress()
+		assert.NoError(t, err)
 		prog, err := calc.Snapshot(partial+".tmp", partial)
 		assert.NoError(t, err)
+		assert.GreaterOrEqual(t, prog.ConcSize, state.ConcSize)
+		if state.Finished {
+			assert.True(t, prog.Finished)
+		}
 		assert.GreaterOrEqual(t, prog.ConcSize, prev.ConcSize)
 		prev = prog
 		if prog.Finished {

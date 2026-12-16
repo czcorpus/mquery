@@ -644,9 +644,8 @@ func NewAdapter(conf *Conf, ctx context.Context, statusWriter StatusWriter) *Ada
 			Str("channel", chQuery).
 			Msg("Redis channel for queries not specified, using default")
 	}
-	queryAnswerTimeout := time.Duration(conf.QueryAnswerTimeoutSecs) * time.Second
-	if queryAnswerTimeout == 0 {
-		queryAnswerTimeout = DefaultQueryAnswerTimeout
+	queryAnswerTimeout := conf.QueryAnswerTimeout()
+	if conf.QueryAnswerTimeoutSecs == 0 {
 		log.Warn().
 			Float64("value", queryAnswerTimeout.Seconds()).
 			Msg("queryAnswerTimeoutSecs not specified for Redis adapter, using default")

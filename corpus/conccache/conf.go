@@ -43,6 +43,9 @@ const (
 	dfltSweepIntervalSecs = 60
 	dfltAsyncTTLSecs      = 600
 	dfltAsyncTimeLimit    = 600
+
+	// bytesPerLine is the approximate size of a concordance line in a cache file
+	bytesPerLine = 16
 )
 
 // Conf configures the concordance file cache.
@@ -126,6 +129,13 @@ func (conf *Conf) ValidateAndDefaults(confContext string) error {
 	}
 	if conf.MaxDiskBytes == 0 {
 		log.Warn().Msgf("`%s.maxDiskBytes` not set - cache size is not limited", confContext)
+	}
+	if conf.MaxDiskBytes > 0 && conf.MaxConcSize > conf.MaxDiskBytes/bytesPerLine {
+		log.Warn().
+			Int64("maxConcSize", conf.MaxConcSize).
+			Int64("maxDiskBytes", conf.MaxDiskBytes).
+			Msgf("the largest concordance allowed by `%s.maxConcSize` does not fit in `%s.maxDiskBytes` - "+
+				"such concordances will be removed from the cache soon after they are stored", confContext, confContext)
 	}
 	if conf.SweepIntervalSecs <= 0 {
 		conf.SweepIntervalSecs = dfltSweepIntervalSecs
