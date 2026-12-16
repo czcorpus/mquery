@@ -68,6 +68,13 @@ func (qp queryProps) hasError() bool {
 	return qp.err != nil
 }
 
+// savedSubcApplies tests whether results relate to a saved subcorpus.
+// This is not the case if the concordance is switched to an aligned corpus
+// (its whole size applies then).
+func (qp queryProps) savedSubcApplies() bool {
+	return qp.savedSubcorpus != "" && qp.activeConf == qp.corpusConf
+}
+
 // canAccessCorpus determines whether the corpus can be accessed.
 // This is an alternative to the method determineQueryProps for action
 // handlers where typical combination "corpus + subcorpus + conc. query" does

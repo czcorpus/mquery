@@ -127,6 +127,11 @@ func (a *Actions) TextTypesOverview(ctx *gin.Context) {
 	mergedFreqLock := sync.Mutex{}
 	auxResult := newTtOverviewResult()
 	textProps := queryProps.corpusConf.TextProperties.ListOverviewProps()
+	for _, attr := range textProps {
+		if !a.ensureSubcNormsOrFail(ctx, queryProps, attr.String()) {
+			return
+		}
+	}
 	errs := make([]error, 0, len(textProps))
 	var hasUserErrors bool
 	wg := sync.WaitGroup{}
@@ -137,12 +142,14 @@ func (a *Actions) TextTypesOverview(ctx *gin.Context) {
 			rdb.Query{
 				Func: "freqDistrib",
 				Args: rdb.FreqDistribArgs{
-					CorpusPath:  corpusPath,
-					Ops:         queryProps.ops,
-					Crit:        fmt.Sprintf("%s 0", attr),
-					IsTextTypes: true,
-					FreqLimit:   flimit,
-					MaxItems:    textTypesInternalMaxResults,
+					CorpusPath:   corpusPath,
+					SubcPath:     queryProps.savedSubcorpus,
+					Ops:          queryProps.ops,
+					Crit:         fmt.Sprintf("%s 0", attr),
+					IsTextTypes:  true,
+					UseSubcNorms: queryProps.savedSubcApplies(),
+					FreqLimit:    flimit,
+					MaxItems:     textTypesInternalMaxResults,
 				},
 			},
 			GetCTXStoredTimeout(ctx),

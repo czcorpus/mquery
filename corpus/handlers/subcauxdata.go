@@ -168,12 +168,8 @@ func (a *Actions) SubcAuxData(ctx *gin.Context) {
 // level of a frequency criterion) requires subcorpus norms data which are not
 // available yet.
 func missingSubcNorms(qp queryProps, attr string) (bool, error) {
-	if qp.savedSubcorpus == "" || !structAttrRegexp.MatchString(attr) {
+	if !qp.savedSubcApplies() || !structAttrRegexp.MatchString(attr) {
 		// (Manatee itself reports invalid attributes)
-		return false, nil
-	}
-	if qp.activeConf != qp.corpusConf {
-		// a concordance switched to an aligned corpus - the subcorpus does not apply
 		return false, nil
 	}
 	exists, err := corpus.SubcNormsDataExists(qp.savedSubcorpus, attr)

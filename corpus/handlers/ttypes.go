@@ -100,9 +100,7 @@ func (a *Actions) TextTypes(ctx *gin.Context) {
 		if !a.ensureSubcNormsOrFail(ctx, queryProps, attr) {
 			return
 		}
-		// (in case of a switched aligned corpus, the subcorpus does not apply)
-		freqArgs.UseSubcNorms = queryProps.savedSubcorpus != "" &&
-			queryProps.activeConf == queryProps.corpusConf
+		freqArgs.UseSubcNorms = queryProps.savedSubcApplies()
 	}
 
 	wait, err := a.radapter.PublishQuery(
