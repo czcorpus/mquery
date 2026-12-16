@@ -27,7 +27,6 @@ import (
 	"github.com/czcorpus/mquery/rdb/results"
 	"math/rand"
 	"os"
-	"os/exec"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -340,11 +339,6 @@ func (w *Worker) tryNextQuery() {
 			log.Error().Err(err2).Msg("failed to return worker error back to client")
 		}
 	}
-}
-
-func (w *Worker) tokenCoverage(mktokencovPath, subcPath, corpusPath, structure string) error {
-	cmd := exec.Command(mktokencovPath, corpusPath, structure, "-s", subcPath)
-	return cmd.Run()
 }
 
 func NewWorker(

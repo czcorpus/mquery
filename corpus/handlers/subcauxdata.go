@@ -25,10 +25,29 @@ import (
 	"github.com/czcorpus/mquery/rdb"
 	"github.com/czcorpus/mquery/rdb/results"
 	"net/http"
+	"regexp"
+	"strings"
+	"time"
 
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog/log"
 )
+
+// errCodeSubcAuxData identifies (in a JSON error response) a failed
+// preparation of subcorpus auxiliary data
+const errCodeSubcAuxData = "subcAuxDataError"
+
+// structAttrRegexp matches names of structural attributes. The names are used
+// in file paths and as command arguments so anything else must be refused.
+var structAttrRegexp = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$`)
+
+// subcAuxDataError is an error response for a failed on-demand preparation
+// of subcorpus auxiliary data
+type subcAuxDataError struct {
+	Msg  string `json:"error"`
+	Code string `json:"code"`
+} // @name SubcAuxDataError
 
 type SubcAuxDataStatus string
 
@@ -143,4 +162,79 @@ func (a *Actions) SubcAuxData(ctx *gin.Context) {
 		}
 	}
 	uniresp.WriteJSONResponse(ctx.Writer, ans)
+}
+
+// missingSubcNorms tests whether a frequency distribution by `attr` (the first
+// level of a frequency criterion) requires subcorpus norms data which are not
+// available yet.
+func missingSubcNorms(qp queryProps, attr string) (bool, error) {
+	if !qp.savedSubcApplies() || !structAttrRegexp.MatchString(attr) {
+		// (Manatee itself reports invalid attributes)
+		return false, nil
+	}
+	exists, err := corpus.SubcNormsDataExists(qp.savedSubcorpus, attr)
+	return !exists, err
+}
+
+// calcSubcNorms calculates norms data of all the attributes of a structure
+// within a subcorpus and waits for the result.
+func (a *Actions) calcSubcNorms(corpusID, subcPath, structure string, timeout time.Duration) error {
+	wait, err := a.radapter.PublishQuery(
+		rdb.Query{
+			Func: "calcCollFreqData",
+			Args: rdb.CalcCollFreqDataArgs{
+				CorpusPath:     a.conf.GetRegistryPath(corpusID),
+				SubcPath:       subcPath,
+				Structs:        []string{structure},
+				MktokencovPath: a.conf.MktokencovPath,
+			},
+		},
+		timeout,
+	)
+	if err != nil {
+		return err
+	}
+	rawResult := <-wait
+	if rawResult.Value == nil {
+		return errors.New("no result of subcorpus norms calculation")
+	}
+	return rawResult.Value.Err()
+}
+
+// ensureSubcNormsOrFail makes sure that data required by Manatee to calculate
+// a frequency distribution by a structural attribute within a saved subcorpus
+// (sizes of the attribute values) exist. Missing data are calculated.
+// In case of an error, the function writes an error response and returns false.
+func (a *Actions) ensureSubcNormsOrFail(ctx *gin.Context, qp queryProps, attr string) bool {
+	missing, err := missingSubcNorms(qp, attr)
+	if err == nil && missing {
+		structure, _, _ := strings.Cut(attr, ".")
+		timeout := GetCTXStoredTimeout(ctx)
+		_, err, _ = a.subcNormsCalc.Do(qp.savedSubcorpus+"\x00"+structure, func() (any, error) {
+			// the data may have been created by a calculation finished in the meantime
+			if missing, err := missingSubcNorms(qp, attr); err != nil || !missing {
+				return nil, err
+			}
+			return nil, a.calcSubcNorms(qp.corpus, qp.savedSubcorpus, structure, timeout)
+		})
+	}
+	if err != nil {
+		// note: the error may contain server paths which must not be exposed
+		log.Error().
+			Err(err).
+			Str("corpus", qp.corpus).
+			Str("subcorpus", qp.savedSubcorpus).
+			Str("attr", attr).
+			Msg("failed to prepare subcorpus norms data")
+		uniresp.WriteJSONResponseWithStatus(
+			ctx.Writer,
+			http.StatusInternalServerError,
+			subcAuxDataError{
+				Msg:  "failed to prepare text type data of the subcorpus",
+				Code: errCodeSubcAuxData,
+			},
+		)
+		return false
+	}
+	return true
 }

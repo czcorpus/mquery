@@ -75,8 +75,13 @@ type FreqDistribArgs struct {
 	// structural attribute values in case the first level of the criterion
 	// is a structural attribute) are used instead of the (sub)corpus size
 	UseManateeNorms bool
-	FreqLimit       int
-	MaxItems        int
+	// UseSubcNorms - if true (and IsTextTypes is true), sizes of text types
+	// within the subcorpus are used as norms instead of the whole corpus ones.
+	// This must not be used for chunks of a split corpus as their merged
+	// results relate to the whole corpus.
+	UseSubcNorms bool
+	FreqLimit    int
+	MaxItems     int
 	// ConcCacheTTL - if > 0, the concordance will be stored to (or kept in)
 	// the concordance file cache for the specified time. Existing cached
 	// concordances are used regardless of this value.

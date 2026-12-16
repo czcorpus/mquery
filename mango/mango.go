@@ -656,8 +656,24 @@ func GetTextTypesNorms(corpusPath string, attr string) (map[string]int64, error)
 	}
 	var cs cStrings
 	defer cs.free()
-	norms := C.get_attr_values_sizes(
-		cs.new(corpusPath), cs.new(attrSplit[0]), cs.new(attrSplit[1]))
+	return importAttrValSizes(C.get_attr_values_sizes(
+		cs.new(corpusPath), cs.new(attrSplit[0]), cs.new(attrSplit[1])))
+}
+
+// GetSubcTextTypesNorms returns sizes (in tokens) of all the values of
+// a structural attribute within a saved subcorpus. Values not present in
+// the subcorpus have zero size. The function requires an existing norms
+// data file (see corpus.SubcNormsDataExists).
+func GetSubcTextTypesNorms(corpusPath, subcPath, attr string) (map[string]int64, error) {
+	var cs cStrings
+	defer cs.free()
+	return importAttrValSizes(C.get_subc_attr_values_sizes(
+		cs.new(corpusPath), cs.new(subcPath), cs.new(attr)))
+}
+
+// importAttrValSizes converts the sizes to a Go map and releases the original data
+func importAttrValSizes(norms C.AttrValSizes) (map[string]int64, error) {
+	ans := make(map[string]int64)
 	if norms.err != nil {
 		err := errors.New(C.GoString(norms.err))
 		defer C.free(unsafe.Pointer(norms.err))

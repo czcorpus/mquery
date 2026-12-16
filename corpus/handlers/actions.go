@@ -33,6 +33,7 @@ import (
 	"github.com/czcorpus/cnc-gokit/uniresp"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -57,6 +58,10 @@ type Actions struct {
 	infoProvider  *infoload.Manatee
 	locales       cnf.LocalesConf
 	listenAddress string
+
+	// subcNormsCalc prevents concurrent calculations of the same
+	// subcorpus norms data (see ensureSubcNorms)
+	subcNormsCalc singleflight.Group
 }
 
 func (a *Actions) isLocalNetworkReq(ctx *gin.Context) bool {

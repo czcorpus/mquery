@@ -45,6 +45,24 @@ func TestSubcFreqDataExists(t *testing.T) {
 	assert.True(t, exists)
 }
 
+func TestSubcNormsDataPath(t *testing.T) {
+	assert.Equal(t, "/a/b/data.doc.genre.token", SubcNormsDataPath("/a/b/data.subc", "doc.genre"))
+}
+
+func TestSubcNormsDataExists(t *testing.T) {
+	dir := t.TempDir()
+	subcPath := filepath.Join(dir, "data.subc")
+
+	exists, err := SubcNormsDataExists(subcPath, "doc.genre")
+	assert.NoError(t, err)
+	assert.False(t, exists)
+
+	assert.NoError(t, os.WriteFile(filepath.Join(dir, "data.doc.genre.token"), []byte{}, 0644))
+	exists, err = SubcNormsDataExists(subcPath, "doc.genre")
+	assert.NoError(t, err)
+	assert.True(t, exists)
+}
+
 func TestCheckSavedSubcorpusInvalidID(t *testing.T) {
 	dir := t.TempDir()
 	for _, subcID := range []string{"", "a", "../../etc", "ab/cd"} {
