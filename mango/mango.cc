@@ -2081,6 +2081,40 @@ AttrValSizes get_attr_values_sizes(
 }
 
 
+AttrValSizes get_subc_attr_values_sizes(
+    const char* corpus_path,
+    const char* subc_path,
+    const char* attr
+) {
+    AttrValSizes ans;
+    ans.err = nullptr;
+    ans.sizes = nullptr;
+    Corpus* corp = nullptr;
+    SubCorpus* subc = nullptr;
+    map<string, PosInt>* sizes = nullptr;
+
+    try {
+        corp = new Corpus(corpus_path);
+        subc = new SubCorpus(corp, subc_path);
+        PosAttr* sattr = subc->get_attr(attr);
+        unique_ptr<Frequency> norm(sattr->get_stat("token:l"));
+        sizes = new map<string, PosInt>;
+        int id_range = sattr->id_range();
+        for (int i = 0; i < id_range; i++) {
+            (*sizes)[sattr->id2str(i)] = norm->freq(i);
+        }
+        ans.sizes = static_cast<void*>(sizes);
+
+    } catch (std::exception &e) {
+        ans.err = strdup(e.what());
+        delete sizes;
+    }
+    delete subc;
+    delete corp;
+    return ans;
+}
+
+
 void delete_attr_values_sizes(AttrValMap sizes) {
     auto tSizes = (map<string, PosInt>*)sizes;
     delete tSizes;

@@ -657,6 +657,19 @@ AttrValSizes get_attr_values_sizes(
 );
 
 
+/**
+ * @brief Get sizes (in tokens) of all the values of a structural attribute
+ * within a saved subcorpus. Values not present in the subcorpus have zero size.
+ * The respective data file (`*.token`) must exist.
+ *
+ * @param attr a structural attribute (`struct.attr`)
+ */
+AttrValSizes get_subc_attr_values_sizes(
+    const char* corpus_path,
+    const char* subc_path,
+    const char* attr
+);
+
 void delete_attr_values_sizes(AttrValMap sizes);
 
 

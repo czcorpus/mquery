@@ -88,8 +88,16 @@ func (w *Worker) freqDistrib(args rdb.FreqDistribArgs) results.FreqDistrib {
 		attr := extractAttrFromTTCrit(args.Crit)
 
 		var ok bool
-		norms, ok = w.normsCache.Get(args.CorpusPath, attr)
-		if ok {
+		if args.UseSubcNorms && args.SubcPath != "" {
+			// (fast - no caching needed)
+			norms, err = mango.GetSubcTextTypesNorms(args.CorpusPath, args.SubcPath, attr)
+			if err != nil {
+				ans.Error = err
+				return ans
+			}
+			dropAbsentValues(norms, freqs.Words)
+
+		} else if norms, ok = w.normsCache.Get(args.CorpusPath, attr); ok {
 			log.Debug().
 				Str("corp", args.CorpusPath).
 				Str("attr", attr).

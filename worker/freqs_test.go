@@ -60,6 +60,12 @@ func TestCompileFreqResultZeroFreqValuesOrder(t *testing.T) {
 	assert.Equal(t, []string{"news", "drama", "fiction", "poetry"}, words)
 }
 
+func TestDropAbsentValues(t *testing.T) {
+	norms := map[string]int64{"fiction": 100, "news": 0, "poetry": 50, "drama": 0}
+	dropAbsentValues(norms, []string{"fiction", "drama"})
+	assert.Equal(t, map[string]int64{"fiction": 100, "poetry": 50, "drama": 0}, norms)
+}
+
 func TestCompileFreqResultManateeNorms(t *testing.T) {
 	freqs := &mango.Freqs{
 		Words: []string{"fiction", "news"},

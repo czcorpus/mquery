@@ -109,6 +109,21 @@ func CompileFreqResult(
 	return ans[:lenLimit], nil
 }
 
+// dropAbsentValues removes text types with zero size (i.e. the ones not present
+// in a subcorpus) so they are not listed among zero-frequency values.
+// Values found in a frequency distribution (`words`) are always kept.
+func dropAbsentValues(norms map[string]int64, words []string) {
+	found := make(map[string]bool, len(words))
+	for _, w := range words {
+		found[w] = true
+	}
+	for v, size := range norms {
+		if size == 0 && !found[v] {
+			delete(norms, v)
+		}
+	}
+}
+
 func extractAttrFromTTCrit(crit string) string {
 	tmp := strings.Split(crit, " ")
 	return tmp[0]

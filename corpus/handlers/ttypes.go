@@ -96,8 +96,13 @@ func (a *Actions) TextTypes(ctx *gin.Context) {
 	if freqArgs.ConcCacheTTL, ok = a.concCacheTTL(ctx); !ok {
 		return
 	}
-	if freqArgs.SubcPath == queryProps.savedSubcorpus && !a.ensureSubcNormsOrFail(ctx, queryProps, attr) {
-		return
+	if freqArgs.SubcPath == queryProps.savedSubcorpus {
+		if !a.ensureSubcNormsOrFail(ctx, queryProps, attr) {
+			return
+		}
+		// (in case of a switched aligned corpus, the subcorpus does not apply)
+		freqArgs.UseSubcNorms = queryProps.savedSubcorpus != "" &&
+			queryProps.activeConf == queryProps.corpusConf
 	}
 
 	wait, err := a.radapter.PublishQuery(
