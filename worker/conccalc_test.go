@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/czcorpus/mquery/rdb"
+	"github.com/czcorpus/mquery/rdb/results"
 	"github.com/stretchr/testify/assert"
 )
 
@@ -78,4 +79,44 @@ func TestIsSnapshotDue(t *testing.T) {
 	assert.True(t, isSnapshotDue(100*time.Millisecond, 10*time.Millisecond))
 	assert.False(t, isSnapshotDue(2*time.Second, time.Second))
 	assert.True(t, isSnapshotDue(300*time.Second, 30*time.Second))
+}
+
+func TestOncePublisher(t *testing.T) {
+	var sent []int
+	p := &oncePublisher{fn: func(ans results.Concordance) error {
+		sent = append(sent, ans.ConcSize)
+		return assert.AnError
+	}}
+	assert.False(t, p.isDone())
+	var wg sync.WaitGroup
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.publish(results.Concordance{ConcSize: 7})
+		}()
+	}
+	wg.Wait()
+	assert.True(t, p.isDone())
+	assert.False(t, p.publish(results.Concordance{ConcSize: 8}))
+	assert.Equal(t, []int{7}, sent)
+	assert.Equal(t, assert.AnError, p.close())
+}
+
+func TestOncePublisherClosed(t *testing.T) {
+	p := &oncePublisher{fn: func(ans results.Concordance) error {
+		t.Error("nothing should be published")
+		return nil
+	}}
+	assert.NoError(t, p.close())
+	assert.False(t, p.publish(results.Concordance{}))
+}
+
+func TestUnavailableLinesResponse(t *testing.T) {
+	ans := unavailableLinesResponse(0)
+	assert.True(t, ans.Unfinished)
+	assert.Equal(t, 0, ans.ConcSize)
+	assert.NotNil(t, ans.KWICLines) // must be encoded as [], not null
+	assert.Empty(t, ans.KWICLines)
+	assert.NoError(t, ans.Error)
 }

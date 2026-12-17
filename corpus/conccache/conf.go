@@ -43,6 +43,7 @@ const (
 	dfltSweepIntervalSecs = 60
 	dfltAsyncTTLSecs      = 600
 	dfltAsyncTimeLimit    = 600
+	dfltAsyncMaxWaitMs    = 1000
 
 	// bytesPerLine is the approximate size of a concordance line in a cache file
 	bytesPerLine = 16
@@ -82,6 +83,13 @@ type Conf struct {
 	// AsyncTimeLimitSecs is the max. duration of an asynchronous
 	// concordance calculation
 	AsyncTimeLimitSecs int `json:"asyncTimeLimitSecs"`
+
+	// AsyncMaxWaitMs is the max. time (in milliseconds) an asynchronous
+	// request waits for the requested lines. Then it is answered without
+	// them (even if there are no results yet) and the client should check
+	// the progress of the calculation. The time a request spends waiting
+	// for a free worker is not included.
+	AsyncMaxWaitMs int `json:"asyncMaxWaitMs"`
 }
 
 func (conf *Conf) Enabled() bool {
@@ -98,6 +106,10 @@ func (conf *Conf) AsyncTTL() time.Duration {
 
 func (conf *Conf) AsyncTimeLimit() time.Duration {
 	return time.Duration(conf.AsyncTimeLimitSecs) * time.Second
+}
+
+func (conf *Conf) AsyncMaxWait() time.Duration {
+	return time.Duration(conf.AsyncMaxWaitMs) * time.Millisecond
 }
 
 func (conf *Conf) SweepInterval() time.Duration {
@@ -148,6 +160,9 @@ func (conf *Conf) ValidateAndDefaults(confContext string) error {
 	}
 	if conf.AsyncTimeLimitSecs <= 0 {
 		conf.AsyncTimeLimitSecs = dfltAsyncTimeLimit
+	}
+	if conf.AsyncMaxWaitMs <= 0 {
+		conf.AsyncMaxWaitMs = dfltAsyncMaxWaitMs
 	}
 	return nil
 }
