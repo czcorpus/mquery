@@ -296,6 +296,7 @@ func (w *Worker) runConcCalc(
 	numSnapshots := 0
 	var lastSnapshot time.Time // (the end of the last snapshot)
 	var lastSnapshotDur time.Duration
+	var snapshotsDisabled bool
 	var prog mango.ConcCalcProgress
 	for {
 		time.Sleep(delay)
@@ -309,14 +310,30 @@ func (w *Worker) runConcCalc(
 			return fail(merror.TimeoutError{
 				Msg: fmt.Sprintf("concordance calculation time limit exceeded (%v)", w.concCache.Conf().AsyncTimeLimit())})
 		}
+		if curr.Finished {
+			// note: no snapshot is needed as the complete concordance is about
+			// to be stored (writing a large one twice is slow and takes disk space)
+			prog = curr
+			break
+		}
+		if snapshotsDisabled {
+			continue
+		}
 		hasRequiredRows := !published && curr.ConcSize >= requiredRows(args)
-		if !curr.Finished && !hasRequiredRows && !isSnapshotDue(time.Since(lastSnapshot), lastSnapshotDur) {
+		if !hasRequiredRows && !isSnapshotDue(time.Since(lastSnapshot), lastSnapshotDur) {
 			continue
 		}
 		snapshotStart := time.Now()
 		prog, err = calc.Snapshot(req.PartialTmpPath, req.PartialPath)
 		if err != nil {
-			return fail(fmt.Errorf("failed to save concordance snapshot: %w", err))
+			// the calculation itself is fine, clients just have to wait
+			// for the complete concordance
+			log.Error().
+				Err(err).
+				Str("key", key).
+				Msg("failed to save concordance snapshot, continuing without snapshots")
+			snapshotsDisabled = true
+			continue
 		}
 		lastSnapshot = time.Now()
 		lastSnapshotDur = lastSnapshot.Sub(snapshotStart)
@@ -346,17 +363,24 @@ func (w *Worker) runConcCalc(
 	})
 	cacheStatus := w.finishConcCache(concCacheUsage{req: req}, info)
 	if info.Status != mango.ConcCacheStored {
-		// the complete concordance is available just as the last snapshot
-		// (e.g. it is too large to be stored), so other requests will have
-		// to calculate it again
+		// (e.g. it is too large to be stored or the disk is full)
+		// => other requests will have to calculate it again
 		log.Warn().
 			Str("key", key).
 			Str("cacheStatus", cacheStatus).
 			Msg("asynchronously calculated concordance not stored")
 	}
 	if !published {
-		// small concordance (calculated before reaching the required lines);
-		// the last snapshot is complete and still available
+		// the calculation finished before the required lines were available
+		// in a snapshot => use the stored concordance
+		if info.Status != mango.ConcCacheStored {
+			if _, err := calc.Snapshot(req.PartialTmpPath, req.PartialPath); err != nil {
+				// an older (incomplete) snapshot must not be used; without it,
+				// the concordance is calculated again
+				os.Remove(req.PartialPath)
+				log.Warn().Err(err).Str("key", key).Msg("failed to save complete concordance snapshot")
+			}
+		}
 		ans := w.kwicLinesFrom(args, req.PartialPath)
 		ans.Unfinished = false
 		pubErr = publish(ans)

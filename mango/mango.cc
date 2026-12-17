@@ -38,6 +38,7 @@
 #include <unordered_set>
 #include <stdexcept>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <cerrno>
@@ -56,6 +57,51 @@ static void set_cache_err(ConcCacheInfo &info, const string &msg) {
         free((void*)info.err);
     }
     info.err = strdup(msg.c_str());
+}
+
+/**
+ * Save a concordance and check that it was really written. Manatee ignores
+ * write errors, so e.g. on a full disk, Concordance::save silently produces
+ * a truncated file.
+ *
+ * Throws std::runtime_error in case of a problem (a possible incomplete
+ * file must be removed by the caller).
+ */
+static void save_conc_checked(Concordance* conc, const char* path, bool partial) {
+    // note: in case of a running calculation, the size may grow
+    // in the meantime, i.e. this is the lower bound
+    const unsigned long long minBytes =
+        static_cast<unsigned long long>(conc->size()) * sizeof(ConcItem);
+    const string spath(path);
+    const size_t slash = spath.rfind('/');
+    const string dir = slash == string::npos ? "." : spath.substr(0, slash + 1);
+    struct statvfs fs;
+    if (statvfs(dir.c_str(), &fs) == 0) {
+        const unsigned long long avail =
+            static_cast<unsigned long long>(fs.f_bavail) * fs.f_frsize;
+        if (avail < minBytes) {
+            throw std::runtime_error(
+                "not enough disk space to save concordance (required: " + to_string(minBytes) +
+                " bytes, available: " + to_string(avail) + " bytes)");
+        }
+    }
+    errno = 0;
+    conc->save(path, false, partial);
+    // note: successful calls do not reset errno, but they may set it to
+    // an unrelated value (e.g. ENOTTY), so only write errors are tested
+    const int err = errno;
+    if (err == ENOSPC || err == EDQUOT || err == EFBIG || err == EIO) {
+        throw std::runtime_error(string("failed to write concordance file: ") + strerror(err));
+    }
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        throw std::runtime_error(string("failed to check concordance file: ") + strerror(errno));
+    }
+    if (static_cast<unsigned long long>(st.st_size) < minBytes) {
+        throw std::runtime_error(
+            "incomplete concordance file (expected at least " + to_string(minBytes) +
+            " bytes, got " + to_string(st.st_size) + " bytes)");
+    }
 }
 
 // bounded_rand returns a uniformly distributed random number from [0, n)
@@ -276,7 +322,7 @@ static void store_conc(
         return;
     }
     try {
-        conc->save(cc.tmpPath);
+        save_conc_checked(conc, cc.tmpPath, false);
         // the mtime must be set before the file becomes visible under
         // its final name - otherwise a concurrent cleanup could consider
         // the fresh file expired
@@ -485,7 +531,7 @@ ConcCalcProgress conc_calc_snapshot(ConcCalcV calcV, const char* tmpPath, const 
         if (ans.finished) {
             calc->conc->sync();
         }
-        calc->conc->save(tmpPath, false, !ans.finished);
+        save_conc_checked(calc->conc, tmpPath, !ans.finished);
         if (rename(tmpPath, path) != 0) {
             throw std::runtime_error(
                 string("failed to rename ") + tmpPath + ": " + strerror(errno));
