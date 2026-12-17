@@ -87,13 +87,20 @@ func removeFile(path string) bool {
 // It is safe (although wasteful) to run Sweep concurrently from multiple
 // processes; see SweepIfDue for coordinated sweeping.
 func (c *Cache) Sweep(now time.Time) (SweepStats, error) {
+	stats, _, err := c.sweep(now)
+	return stats, err
+}
+
+// sweep does the same as Sweep and also returns the kept files
+// sorted by their expiration (the ones expiring soonest first)
+func (c *Cache) sweep(now time.Time) (SweepStats, []cacheFile, error) {
 	var stats SweepStats
 	if !c.Enabled() {
-		return stats, nil
+		return stats, nil, nil
 	}
 	corpDirs, err := os.ReadDir(c.conf.Dir)
 	if err != nil {
-		return stats, err
+		return stats, nil, err
 	}
 	kept := make([]cacheFile, 0, 100)
 	for _, corpDir := range corpDirs {
@@ -139,10 +146,10 @@ func (c *Cache) Sweep(now time.Time) (SweepStats, error) {
 			}
 		}
 	}
+	sort.Slice(kept, func(i, j int) bool {
+		return kept[i].expiry.Before(kept[j].expiry)
+	})
 	if c.conf.MaxDiskBytes > 0 && stats.KeptBytes > c.conf.MaxDiskBytes {
-		sort.Slice(kept, func(i, j int) bool {
-			return kept[i].expiry.Before(kept[j].expiry)
-		})
 		for len(kept) > 0 && stats.KeptBytes > c.conf.MaxDiskBytes {
 			if removeFile(kept[0].path) {
 				stats.RemovedOverCap++
@@ -152,7 +159,7 @@ func (c *Cache) Sweep(now time.Time) (SweepStats, error) {
 		}
 	}
 	stats.KeptFiles = len(kept)
-	return stats, nil
+	return stats, kept, nil
 }
 
 // SweepIfDue runs Sweep unless another process sharing the cache directory

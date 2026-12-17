@@ -78,6 +78,9 @@ type Cache struct {
 	mu             sync.Mutex
 	versions       map[string]cachedVersion
 	flockWarned    atomic.Bool
+
+	// freeSpace returns available disk space (in bytes) for a directory
+	freeSpace func(dir string) (int64, error)
 }
 
 func NewCache(conf *Conf, resolver DataDirResolver) *Cache {
@@ -85,6 +88,7 @@ func NewCache(conf *Conf, resolver DataDirResolver) *Cache {
 		conf:           conf,
 		resolveDataDir: resolver,
 		versions:       make(map[string]cachedVersion),
+		freeSpace:      diskFreeSpace,
 	}
 }
 

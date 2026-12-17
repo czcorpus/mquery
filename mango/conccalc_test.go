@@ -125,3 +125,36 @@ func TestConcCalcFreeRunning(t *testing.T) {
 	calc.Free() // must cancel the running thread without crashing
 	calc.Free()
 }
+
+// TestConcCalcFullDisk tests that a failed write is reported (Manatee itself
+// ignores write errors) and no truncated file is left
+func TestConcCalcFullDisk(t *testing.T) {
+	corpusPath, ops := testCorpus(t)
+	dir := t.TempDir()
+	tmp := filepath.Join(dir, "tmp.conc")
+	final := filepath.Join(dir, "conc.conc")
+	calc, err := StartConcCalc(corpusPath, "", ops)
+	assert.NoError(t, err)
+	defer calc.Free()
+	assert.Eventually(t, func() bool {
+		prog, err := calc.Progress()
+		return err == nil && prog.Finished
+	}, time.Minute, 10*time.Millisecond)
+
+	// (a symlink, because the temporary file is removed on failure)
+	assert.NoError(t, os.Symlink("/dev/full", tmp))
+	_, err = calc.Snapshot(tmp, final)
+	assert.ErrorContains(t, err, "failed to write concordance file")
+	assert.NoFileExists(t, final)
+
+	assert.NoError(t, os.Symlink("/dev/full", tmp))
+	info := calc.Store(ConcCacheArgs{
+		Path:         final,
+		TmpPath:      tmp,
+		MaxStoreSize: 1 << 40,
+		StoreExpiry:  time.Now().Add(time.Hour),
+	})
+	assert.Equal(t, ConcCacheStoreFailed, info.Status)
+	assert.NotEmpty(t, info.Err)
+	assert.NoFileExists(t, final)
+}
