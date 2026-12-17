@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/czcorpus/mquery/corpus/conccache"
@@ -54,11 +55,6 @@ const (
 	asyncStatusInterval = 5 * time.Second
 
 	asyncStaleLimit = rdb.ConcCalcStaleLimit
-
-	// asyncMaxWait is the max. time a request waits for lines
-	// of a calculation running on another worker. Then the available
-	// lines (if any) are returned.
-	asyncMaxWait = 10 * time.Second
 )
 
 // isAsyncConc tells whether a concordance request can be processed
@@ -100,10 +96,12 @@ func requiredRows(args rdb.ConcordanceArgs) int64 {
 // The request either:
 //  1. uses a complete cached concordance (as any other request), or
 //  2. starts a new calculation, publishes the result once the requested
-//     lines are available and then continues with the calculation
+//     lines are available (or without them after a time limit - see
+//     conccache.Conf.AsyncMaxWaitMs) and then continues with the calculation
 //     (i.e. the worker remains busy until the calculation finishes), or
 //  3. waits for a calculation running on another worker until the requested
-//     lines are available and returns them from a snapshot of the calculation.
+//     lines are available and returns them from a snapshot of the calculation
+//     (the same time limit applies).
 func (w *Worker) concordanceAsync(args rdb.ConcordanceArgs, query rdb.Query, t0 time.Time) error {
 	ttl := args.ConcCacheTTL
 	if ttl <= 0 {
@@ -144,7 +142,7 @@ func (w *Worker) publishConcordance(ans results.Concordance, query rdb.Query, t0
 	return nil
 }
 
-// awaitConcCalc waits (up to asyncMaxWait) for a calculation running
+// awaitConcCalc waits (up to conccache.Conf.AsyncMaxWaitMs) for a calculation running
 // on another worker to provide the requested lines
 func (w *Worker) awaitConcCalc(
 	args rdb.ConcordanceArgs,
@@ -152,7 +150,7 @@ func (w *Worker) awaitConcCalc(
 	st *rdb.ConcCalcStatus,
 ) results.Concordance {
 	if st != nil && st.State == rdb.ConcCalcRunning && st.ConcSize < requiredRows(args) {
-		limit := time.NewTimer(asyncMaxWait)
+		limit := time.NewTimer(w.concCache.Conf().AsyncMaxWait())
 		defer limit.Stop()
 		// note: on timeout, the last known status is used
 		st, _ = w.radapter.AwaitConcCalc(key, limit.C, func(curr *rdb.ConcCalcStatus) bool {
@@ -167,14 +165,58 @@ func (w *Worker) awaitConcCalc(
 	if st != nil && st.State == rdb.ConcCalcRunning {
 		// the requested lines are not available yet - the client
 		// should check the progress
-		return results.Concordance{
-			KWICLines:  []mango.KWICLine{},
-			ConcSize:   int(st.ConcSize),
-			Unfinished: true,
-		}
+		return unavailableLinesResponse(st.ConcSize)
 	}
 	// finished (=> cached), failed (=> the error is reproduced) or unknown
 	return w.kwicLines(args)
+}
+
+// unavailableLinesResponse is a response to an asynchronous request
+// in case the requested lines are not available yet
+func unavailableLinesResponse(concSize int64) results.Concordance {
+	return results.Concordance{
+		KWICLines:  []mango.KWICLine{},
+		ConcSize:   int(concSize),
+		Unfinished: true,
+	}
+}
+
+// oncePublisher publishes at most one response to a request. It allows
+// for responding after a time limit no matter what the calculation
+// is doing at the moment (e.g. a blocking Manatee call).
+type oncePublisher struct {
+	mu   sync.Mutex
+	done bool
+	err  error
+	fn   func(ans results.Concordance) error
+}
+
+// publish sends the response unless there already was one (or the publisher
+// has been closed). It returns true if the response has been sent.
+func (p *oncePublisher) publish(ans results.Concordance) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.done {
+		return false
+	}
+	p.done = true
+	p.err = p.fn(ans)
+	return true
+}
+
+func (p *oncePublisher) isDone() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.done
+}
+
+// close prevents any further publishing and returns a possible
+// publishing error
+func (p *oncePublisher) close() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.done = true
+	return p.err
 }
 
 // concCalcReporter reports a status of a running asynchronous calculation.
@@ -267,21 +309,35 @@ func (w *Worker) runConcCalc(
 		}
 	})
 	defer reporter.close()
-	published := false
-	publish := func(ans results.Concordance) error {
-		if published {
-			return nil
-		}
-		published = true
-		return w.publishConcordance(ans, query, t0)
+	publisher := &oncePublisher{
+		fn: func(ans results.Concordance) error {
+			return w.publishConcordance(ans, query, t0)
+		},
 	}
+	defer publisher.close()
+	var reportedSize atomic.Int64 // concordance size clients can see via the status
+	earlyResponse := time.AfterFunc(w.concCache.Conf().AsyncMaxWait(), func() {
+		size := reportedSize.Load()
+		if publisher.publish(unavailableLinesResponse(size)) {
+			log.Debug().
+				Str("key", key).
+				Int64("concSize", size).
+				Msg("requested lines not available in time, responding without them")
+		}
+	})
+	defer earlyResponse.Stop()
 	fail := func(err error) error {
 		reporter.finish(rdb.ConcCalcStatus{State: rdb.ConcCalcFailed, Error: err.Error()})
 		os.Remove(req.PartialPath)
 		if _, ok := concops.AsOpError(err); !ok {
 			err = merror.InternalError{Msg: fmt.Sprintf("query %s: %s", args.AsDescription(), err.Error())}
 		}
-		return publish(results.Concordance{Error: err})
+		if !publisher.publish(results.Concordance{Error: err}) {
+			// the client learns about the error from the calculation status
+			w.status.setOutcome(err)
+			log.Error().Err(err).Str("key", key).Msg("asynchronous concordance calculation failed")
+		}
+		return publisher.close()
 	}
 
 	calc, err := mango.StartConcCalc(args.CorpusPath, args.SubcPath, args.Ops)
@@ -290,13 +346,13 @@ func (w *Worker) runConcCalc(
 	}
 	defer calc.Free()
 
-	var pubErr error
 	limit := time.Now().Add(w.concCache.Conf().AsyncTimeLimit())
 	delay := asyncFirstSnapshotDelay
 	numSnapshots := 0
 	var lastSnapshot time.Time // (the end of the last snapshot)
 	var lastSnapshotDur time.Duration
 	var snapshotsDisabled bool
+	var linesAvailable bool // the requested lines are available in a snapshot
 	var prog mango.ConcCalcProgress
 	for {
 		time.Sleep(delay)
@@ -319,7 +375,7 @@ func (w *Worker) runConcCalc(
 		if snapshotsDisabled {
 			continue
 		}
-		hasRequiredRows := !published && curr.ConcSize >= requiredRows(args)
+		hasRequiredRows := !linesAvailable && curr.ConcSize >= requiredRows(args)
 		if !hasRequiredRows && !isSnapshotDue(time.Since(lastSnapshot), lastSnapshotDur) {
 			continue
 		}
@@ -346,8 +402,12 @@ func (w *Worker) runConcCalc(
 			ConcSize: prog.ConcSize,
 			FullSize: prog.FullSize,
 		})
-		if !published && prog.ConcSize >= requiredRows(args) {
-			pubErr = publish(w.kwicLinesFrom(args, req.PartialPath))
+		reportedSize.Store(prog.ConcSize)
+		if !linesAvailable && prog.ConcSize >= requiredRows(args) {
+			linesAvailable = true
+			if !publisher.isDone() {
+				publisher.publish(w.kwicLinesFrom(args, req.PartialPath))
+			}
 		}
 	}
 
@@ -373,7 +433,7 @@ func (w *Worker) runConcCalc(
 			Str("cacheStatus", cacheStatus).
 			Msg("asynchronously calculated concordance not stored")
 	}
-	if !published {
+	if !publisher.isDone() {
 		// the calculation finished before the required lines were available
 		// in a snapshot => use the stored concordance
 		if info.Status != mango.ConcCacheStored {
@@ -386,7 +446,7 @@ func (w *Worker) runConcCalc(
 		}
 		ans := w.kwicLinesFrom(args, req.PartialPath)
 		ans.Unfinished = false
-		pubErr = publish(ans)
+		publisher.publish(ans)
 	}
 	reporter.finish(rdb.ConcCalcStatus{
 		State:    rdb.ConcCalcFinished,
@@ -401,5 +461,5 @@ func (w *Worker) runConcCalc(
 		Dur("duration", time.Since(t0)).
 		Str("cacheStatus", cacheStatus).
 		Msg("asynchronous concordance calculation finished")
-	return pubErr
+	return publisher.close()
 }
