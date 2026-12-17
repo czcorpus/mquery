@@ -112,6 +112,14 @@ func (w *Worker) prepareConcCacheNoWait(
 	}
 }
 
+// makeRoomInConcCache runs a premature cache cleanup in case there
+// is not enough disk space for a new file of the specified size
+func (w *Worker) makeRoomInConcCache(requiredBytes int64) {
+	if err := w.concCache.MakeRoom(requiredBytes, time.Now()); err != nil {
+		log.Error().Err(err).Msg("premature concordance cache cleanup failed")
+	}
+}
+
 // finishConcCache logs possible cache problems, extends expiration
 // of a used cache file (if requested) and returns a status for the client
 func (w *Worker) finishConcCache(usage concCacheUsage, info mango.ConcCacheInfo) string {
@@ -123,6 +131,10 @@ func (w *Worker) finishConcCache(usage concCacheUsage, info mango.ConcCacheInfo)
 			Str("path", usage.req.Path).
 			Str("problem", info.Err).
 			Msg("concordance cache problem (the concordance was calculated normally)")
+	}
+	if info.Status == mango.ConcCacheStoreFailed {
+		// too late for this concordance but the next request can store it
+		w.makeRoomInConcCache(info.RequiredBytes)
 	}
 	var status conccache.Status
 	switch info.Status {

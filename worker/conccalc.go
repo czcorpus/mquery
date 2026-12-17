@@ -353,6 +353,9 @@ func (w *Worker) runConcCalc(
 
 	// note: the complete concordance must be stored before it is reported
 	// as finished (other requests then load it from the cache)
+	if prog.ConcSize <= req.MaxStoreSize {
+		w.makeRoomInConcCache(conccache.EstimateFileSize(prog.ConcSize))
+	}
 	info := calc.Store(mango.ConcCacheArgs{
 		Path:         req.Path,
 		TmpPath:      req.TmpPath,

@@ -130,6 +130,9 @@ typedef struct ConcCacheInfo {
     // loadedOps is the number of operations of the loaded cached
     // concordance (0 = nothing loaded)
     int loadedOps;
+    // requiredBytes is the approximate size of the file to be stored
+    // (0 = no attempt to store the concordance)
+    PosInt requiredBytes;
 } ConcCacheInfo;
 
 /**

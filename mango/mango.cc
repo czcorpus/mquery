@@ -321,6 +321,7 @@ static void store_conc(
         set_cache_err(info, "missing temporary path for storing concordance");
         return;
     }
+    info.requiredBytes = static_cast<PosInt>(conc->size()) * sizeof(ConcItem);
     try {
         save_conc_checked(conc, cc.tmpPath, false);
         // the mtime must be set before the file becomes visible under
@@ -377,6 +378,7 @@ static Concordance* open_conc(
     info.status = CONC_CACHE_NONE;
     info.err = nullptr;
     info.loadedOps = 0;
+    info.requiredBytes = 0;
     if (spec.numOps < 1 || spec.ops == nullptr || spec.ops[0].type != CONC_OP_QUERY) {
         throw ConcOpError(1, CONC_OP_ERR_GENERAL, "the chain must start with a query");
     }
@@ -552,6 +554,7 @@ ConcCacheInfo conc_calc_store(ConcCalcV calcV, ConcSpec spec, ConcCacheArgs cc) 
     info.status = CONC_CACHE_NONE;
     info.err = nullptr;
     info.loadedOps = 0;
+    info.requiredBytes = 0;
     try {
         calc->conc->sync();
         store_conc(calc->conc, spec, cc, info);
@@ -628,6 +631,7 @@ ConcSizeRetVal concordance_size(const char* corpusPath, const char* subcPath, Co
     ans.concCache.status = CONC_CACHE_NONE;
     ans.concCache.err = nullptr;
     ans.concCache.loadedOps = 0;
+    ans.concCache.requiredBytes = 0;
     ans.errOp = 0;
     ans.errOpKind = 0;
     Corpus* corp = nullptr;
@@ -669,6 +673,7 @@ ConcDistribRetval conc_distribution(
     ans.concCache.status = CONC_CACHE_NONE;
     ans.concCache.err = nullptr;
     ans.concCache.loadedOps = 0;
+    ans.concCache.requiredBytes = 0;
     ans.errOp = 0;
     ans.errOpKind = 0;
     Corpus* corp = nullptr;
@@ -816,6 +821,7 @@ FreqsRetval freq_dist(const char* corpusPath, const char* subcPath, ConcSpec spe
     ccInfo.status = CONC_CACHE_NONE;
     ccInfo.err = nullptr;
     ccInfo.loadedOps = 0;
+    ccInfo.requiredBytes = 0;
     Corpus* corp = nullptr;
     Concordance* conc = nullptr;
     SubCorpus* subc = nullptr;
@@ -1016,6 +1022,7 @@ KWICRowsRetval conc_examples(
     ccInfo.status = CONC_CACHE_NONE;
     ccInfo.err = nullptr;
     ccInfo.loadedOps = 0;
+    ccInfo.requiredBytes = 0;
     SubCorpus* subc = nullptr;
     Corpus* alignedCorp = nullptr;
     char** lines = nullptr;
@@ -1186,6 +1193,7 @@ KWICRowsRetval conc_examples_with_coll_phrase(
         ccInfo.status = CONC_CACHE_NONE;
         ccInfo.err = nullptr;
         ccInfo.loadedOps = 0;
+        ccInfo.requiredBytes = 0;
         SubCorpus* subc = nullptr;
         KWICLines* kl = nullptr;
         char** lines = nullptr;
@@ -1371,6 +1379,7 @@ KWICLinesRetval conc_kwiclines(
     ans.concCache.status = CONC_CACHE_NONE;
     ans.concCache.err = nullptr;
     ans.concCache.loadedOps = 0;
+    ans.concCache.requiredBytes = 0;
     Corpus* corp = nullptr;
     SubCorpus* subc = nullptr;
     Concordance* conc = nullptr;
@@ -2009,6 +2018,7 @@ CollsRetVal collocations(
     ans.concCache.status = CONC_CACHE_NONE;
     ans.concCache.err = nullptr;
     ans.concCache.loadedOps = 0;
+    ans.concCache.requiredBytes = 0;
     ans.errOp = 0;
     ans.errOpKind = 0;
     ans.items = nullptr;

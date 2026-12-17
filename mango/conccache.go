@@ -114,14 +114,19 @@ type ConcCacheInfo struct {
 	// LoadedOps is the number of chain operations loaded
 	// from the cache (0 = nothing loaded)
 	LoadedOps int
+
+	// RequiredBytes is the approximate size of the concordance file
+	// MQuery tried to store (0 = no attempt to store)
+	RequiredBytes int64
 }
 
 // importConcCacheInfo converts C cache info into the Go version
 // and releases the C-allocated error message.
 func importConcCacheInfo(ci C.ConcCacheInfo) ConcCacheInfo {
 	ans := ConcCacheInfo{
-		Status:    ConcCacheStatus(ci.status),
-		LoadedOps: int(ci.loadedOps),
+		Status:        ConcCacheStatus(ci.status),
+		LoadedOps:     int(ci.loadedOps),
+		RequiredBytes: int64(ci.requiredBytes),
 	}
 	if ci.err != nil {
 		ans.Err = C.GoString(ci.err)
