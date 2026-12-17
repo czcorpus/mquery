@@ -124,6 +124,9 @@ func (conf *Conf) ValidateAndDefaults(confContext string) error {
 	if err := os.MkdirAll(conf.Dir, 0755); err != nil {
 		return fmt.Errorf("failed to create `%s.dir`: %w", confContext, err)
 	}
+	if err := checkWritable(conf.Dir); err != nil {
+		return fmt.Errorf("`%s.dir` is not usable: %w", confContext, err)
+	}
 	if conf.MaxTTLSecs <= 0 {
 		conf.MaxTTLSecs = dfltMaxTTLSecs
 		log.Warn().
